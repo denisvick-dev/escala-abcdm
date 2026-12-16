@@ -401,7 +401,7 @@ if producao.get("ok"):
 # ====================================================
 st.divider()
 render_section_header("🚀", "Favoritos e acesso rápido")
-opcoes_atalho = ["Produtividade", "Consultivo", "Indicadores", "Nova Escala 5x2"] + (["Admin"] if is_admin else [])
+opcoes_atalho = ["Nova Escala 5x2"] + (["Admin"] if is_admin else [])
 st.session_state["portal_favoritos"] = [
     item for item in st.session_state["portal_favoritos"] if item in opcoes_atalho
 ]
@@ -412,9 +412,6 @@ st.multiselect(
     help="A seleção fica disponível durante esta sessão e não é persistida entre logins.",
 )
 atalhos = {
-    "Produtividade": ("📊 Produtividade · pontos, metas e O.S.", "pages/producao.py"),
-    "Consultivo": ("🗣️ Consultivo · funil, mix e vendas", "pages/consultivo.py"),
-    "Indicadores": ("⚡ Indicadores · seus seis KPIs", "pages/indicadores.py"),
     "Nova Escala 5x2": ("🗓️ Nova Escala 5x2 · próxima folga e calendário", "pages/folgas.py"),
     "Admin": ("🛡️ Admin · equipe, ranking e gestão", "pages/admin.py"),
 }

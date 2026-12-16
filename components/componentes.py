@@ -1455,9 +1455,6 @@ PAGINAS_MENU: dict[str, str] = {
     "equipe": "👥 Escala da Equipe",
     "operacao": "📋 Escala da Operação",
     "home": "🏠 Início",
-    "producao": "📊 Produtividade",
-    "consultivo": "🗣️ Consultivo",
-    "indicadores": "⚡ Indicadores",
     "trocar_senha": "🔑 Trocar Senha",
     "admin": "🛡️ Admin",
 }
@@ -1568,3 +1565,28 @@ def injetar_css_menu_nomes(
     )
 
     st.markdown(f"<style>{''.join(regras)}</style>", unsafe_allow_html=True)
+
+
+def render_rodape_atualizacao(chave: str, limpar, fonte: str) -> None:
+    """Rodapé das páginas de escala: última atualização + botão + fonte.
+
+    ``chave`` identifica a marca em ``utils._cache_info`` (ex.:
+    ``"escala"``) e ``limpar`` é a função ``.clear()`` do cache
+    correspondente (ex.: ``carregar_escala.clear``). O botão limpa o
+    cache e recarrega os dados da planilha.
+    """
+    from utils import _cache_info as cache_info  # import local: evita acoplamento em nível de módulo
+
+    info = cache_info.texto(chave)
+    col_info, col_btn = st.columns([4, 1])
+    if info:
+        col_info.caption(f"🗓️ {info}")
+    if col_btn.button(
+        "🔄 Atualizar",
+        key=f"atualizar_{chave}",
+        help="Limpa o cache e recarrega os dados da planilha.",
+        use_container_width=True,
+    ):
+        limpar()
+        st.rerun()
+    st.caption(fonte)

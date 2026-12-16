@@ -23,6 +23,7 @@ from zoneinfo import ZoneInfo
 
 import streamlit as st
 
+from . import _cache_info as cache_info
 from ._planilhas import PlanilhaError, abrir_aba
 from ._texto import normalizar
 
@@ -254,4 +255,5 @@ def carregar_equipe() -> dict[str, Any] | None:
     dados = _parsear(valores, hoje)
     if not dados["records"] or not dados["dates"]:
         return None
+    cache_info.registrar("equipe")
     return dados

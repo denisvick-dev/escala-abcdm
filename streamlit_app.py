@@ -10,13 +10,17 @@ para a página inicial do portal: Nova Escala 5x2 (``pages/folgas.py``).
 from __future__ import annotations
 
 import logging
-import math
 import textwrap
-import time
 
 import streamlit as st
 
 logger = logging.getLogger(__name__)
+
+try:
+    from utils import _logins
+except Exception:  # pragma: no cover
+    logger.exception("Módulo de logins indisponível; login será bloqueado.")
+    _logins = None
 
 st.set_page_config(
     page_title="Entrar | TOTALE",
@@ -24,9 +28,6 @@ st.set_page_config(
     layout="centered",
     initial_sidebar_state="collapsed",
 )
-
-TENTATIVAS_MAX = 5
-BLOQUEIO_SEGUNDOS = 60
 
 # Sessão já autenticada → segue direto para a página inicial (Nova Escala).
 if st.session_state.get("authenticated", False):
@@ -138,34 +139,33 @@ st.markdown(
 )
 
 
-def _segundos_de_bloqueio() -> int:
-    """Tempo restante de bloqueio por excesso de tentativas."""
-    ate = float(st.session_state.get("login_bloqueio_ate", 0) or 0)
-    return max(0, int(math.ceil(ate - time.time())))
-
-
 def _tentar_entrar(usuario: str, senha: str) -> bool:
     """Valida credenciais e monta a sessão.
 
     Retorna ``True`` quando o usuário autenticou (o chamador deve
     redirecionar para a página inicial) e ``False`` caso contrário — os
-    motivos são exibidos na própria tela.
+    motivos são exibidos na própria tela. O controle de tentativas é
+    feito no servidor (``utils._logins``), por identificador, de modo
+    que limpar o navegador não zera a contagem.
     """
     if not usuario.strip() or not senha.strip():
         st.error("Informe usuário e senha para entrar.")
         return False
 
+    if _logins is None:
+        st.error("Autenticação indisponível: os módulos do portal não carregaram.")
+        return False
+
     try:
-        from utils._logins import autenticar, perfil_e_admin
         from utils._planilhas import PlanilhaError
     except Exception:
-        logger.exception("Módulos de autenticação do portal indisponíveis")
+        logger.exception("Módulo de planilhas do portal indisponível")
         st.error("Autenticação indisponível: os módulos do portal não carregaram.")
         return False
 
     try:
         with st.spinner("Verificando credenciais…"):
-            user_info = autenticar(usuario, senha)
+            user_info = _logins.autenticar(usuario, senha)
     except PlanilhaError:
         logger.exception("Fonte de logins indisponível")
         st.error(
@@ -179,31 +179,36 @@ def _tentar_entrar(usuario: str, senha: str) -> bool:
         return False
 
     if user_info is None:
-        tentativas = int(st.session_state.get("login_tentativas", 0)) + 1
-        restantes = TENTATIVAS_MAX - tentativas
-        if restantes <= 0:
-            st.session_state["login_tentativas"] = 0
-            st.session_state["login_bloqueio_ate"] = (
-                time.time() + BLOQUEIO_SEGUNDOS
-            )
+        # Contagem no servidor, por identificador — sobrevive a nova
+        # sessão/navegador e não depende do estado do cliente.
+        resultado = _logins.registrar_falha(usuario)
+        if resultado["bloqueado"]:
             st.error(
-                f"🔒 Acesso bloqueado temporariamente após {TENTATIVAS_MAX} "
-                f"tentativas. Tente novamente em {BLOQUEIO_SEGUNDOS} segundos."
+                f"🔒 Acesso bloqueado temporariamente após "
+                f"{_logins.TENTATIVAS_MAX} tentativas. Tente novamente em "
+                f"{_logins.BLOQUEIO_SEGUNDOS} segundos."
             )
         else:
-            st.session_state["login_tentativas"] = tentativas
             st.error(
-                f"Usuário ou senha inválidos. Tentativas restantes: {restantes}."
+                "Usuário ou senha inválidos. "
+                f"Tentativas restantes: {resultado['restantes']}."
             )
         return False
 
-    # Credenciais ok → monta a sessão esperada pelas páginas do portal.
+    # Credenciais ok → libera o contador e, de forma best-effort, migra
+    # a senha antiga gravada em texto puro para hash bcrypt (uma falha
+    # de gravação nunca bloqueia o login).
+    _logins.liberar(usuario)
+    _logins.migrar_senha_para_hash(usuario, usuario, senha)
+
+    # Monta a sessão esperada pelas páginas do portal.
     st.session_state["authenticated"] = True
     st.session_state["user_info"] = user_info
-    st.session_state["is_admin"] = perfil_e_admin(user_info.get("perfil"))
+    st.session_state["is_admin"] = _logins.perfil_e_admin(user_info.get("perfil"))
     st.session_state["tecnico"] = user_info.get("tecnico", "")
     st.session_state["login_code"] = user_info.get("login", "")
     st.session_state["user_code"] = user_info.get("user", "")
+    # Limpa chaves legadas do antigo bloqueio que vivia na sessão.
     st.session_state.pop("login_tentativas", None)
     st.session_state.pop("login_bloqueio_ate", None)
     return True
@@ -230,7 +235,7 @@ with st.form("form_login", clear_on_submit=False):
     st.caption("Esqueceu a senha? Peça a redefinição à sua liderança.")
 
 if submetido:
-    bloqueio = _segundos_de_bloqueio()
+    bloqueio = _logins.bloqueio_restante(usuario or "") if _logins else 0
     if bloqueio > 0:
         st.error(
             f"⏳ Muitas tentativas de acesso. Tente novamente em {bloqueio} segundos."

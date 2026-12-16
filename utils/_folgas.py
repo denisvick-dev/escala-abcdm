@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo
 
 import streamlit as st
 
+from . import _cache_info as cache_info
 from ._logins import carregar_logins
 from ._planilhas import PlanilhaError, abrir_aba
 from ._texto import normalizar
@@ -234,4 +235,5 @@ def carregar_escala() -> dict[str, Any] | None:
     dados = _parsear_escala(valores, hoje, login_por_nome, login_por_re)
     if not dados["records"] or not dados["dates"]:
         return None
+    cache_info.registrar("escala")
     return dados

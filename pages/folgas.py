@@ -37,6 +37,7 @@ from components.componentes import (
     injetar_css_menu_nomes,
     render_hero_totale_1,
     render_kpi,
+    render_rodape_atualizacao,
     render_section_header,
     render_sidebar_portal,
 )
@@ -241,6 +242,12 @@ if modo == "Equipe inteira":
     from utils._folgas_dashboard import render_admin_dashboard
 
     render_admin_dashboard(records, datas)
+    render_rodape_atualizacao(
+        "escala",
+        carregar_escala,
+        "Fonte: escala compartilhada no Google Drive. Em caso de divergência, "
+        "confirme com a liderança.",
+    )
     st.stop()
 
 # Usuários comuns recebem exclusivamente o registro vinculado ao login da sessão.
@@ -296,4 +303,9 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-st.caption("Fonte: escala compartilhada no Google Drive. Em caso de divergência, confirme com a liderança.")
+render_rodape_atualizacao(
+    "escala",
+    carregar_escala,
+    "Fonte: escala compartilhada no Google Drive. Em caso de divergência, "
+    "confirme com a liderança.",
+)
