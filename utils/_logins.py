@@ -1,9 +1,23 @@
 """Cadastro de logins do portal.
 
-Fonte: planilha ``logins_portal``, aba ``LOGINS_OPERAÇÃO``
-(colunas: Técnico, Login, User, Pass, Perfil).
+Fonte: planilha ``logins_portal``. O cadastro é lido da aba
+``LOGINS_OPERAÇÃO`` e, quando existe, também da primeira aba (``LOGINS``),
+para valer para toda a operação.
 
-O campo ``Pass`` aceita senha em texto perto ou hash bcrypt (``$2b$...``).
+Colunas reconhecidas (variações entre as abas):
+
+* **Técnico** — nome do colaborador (usado como identificador e para
+  vincular a escala);
+* **Login/RE**, **Login RE**, **RE**, **Login TOA**, **Login** — colunas
+  de login; a primeira não vazia (na ordem acima) vira o login canônico
+  da sessão — normalmente o **RE**, que também aparece na escala;
+* **User** — identificador usado no login;
+* **Pass** (ou **Senha**) — senha em texto perto ou hash bcrypt
+  (``$2b$...``);
+* **Perfil** — ex.: ``ADMIN`` / ``TÉCNICO``.
+
+Autenticação aceita o **User** ou o **Login/RE** (e, por segurança
+reversa, as demais colunas de login e o nome do técnico).
 """
 
 from __future__ import annotations
@@ -14,13 +28,19 @@ from typing import Any
 
 import streamlit as st
 
-from ._planilhas import PlanilhaError, abrir_aba
+from ._planilhas import PlanilhaError, abrir_planilha, selecionar_aba
 from ._texto import normalizar
 
 logger = logging.getLogger(__name__)
 
 SPREADSHEET_ID = "1MolnI0nY4SHWsuqqpa0QTKJ9Phuq1RH5YB2caWKuyVE"
 ABA_LOGINS = "LOGINS_OPERAÇÃO"
+
+#: Colunas de login na ordem de preferência para o login canônico.
+COLUNAS_LOGIN = ("Login/RE", "Login RE", "RE", "Login TOA", "Login")
+
+#: Valores usados como "vazio" nas colunas de login.
+_LOGIN_VAZIO = {"", "-"}
 
 PERFIS_ADMIN = {
     "ADMIN",
@@ -78,49 +98,98 @@ def _senha_confere(cadastrada: str, informada: str) -> bool:
     )
 
 
-@st.cache_data(show_spinner=False, ttl=300)
-def carregar_logins() -> list[dict[str, str]]:
-    """Lê a aba ``LOGINS_OPERAÇÃO`` e devolve o cadastro normalizado.
+def _abas_do_cadastro(planilha) -> list:
+    """Abas lidas: a ``LOGINS_OPERAÇÃO`` (se existir) e a primeira aba.
 
-    Levanta :class:`PlanilhaError` quando a planilha não pode ser lida;
-    a exceção não fica em cache, então uma nova tentativa consulta a fonte
+    Abas repetidas (nomeado == primeira) aparecem uma única vez.
+    """
+    abas: list = []
+    for nome in (ABA_LOGINS, None):
+        aba = selecionar_aba(planilha, nome)
+        if aba is not None and all(aba.id != outra.id for outra in abas):
+            abas.append(aba)
+    return abas
+
+
+@st.cache_data(show_spinner=False, ttl=300)
+def carregar_logins() -> list[dict[str, Any]]:
+    """Lê o cadastro de logins (``LOGINS_OPERAÇÃO`` + primeira aba).
+
+    Cada registro traz ``tecnico``, ``login`` (canônico), ``user``,
+    ``pass``, ``perfil`` e ``identificadores`` (todos os valores aceitos
+    na tela de login).
+
+    Levanta :class:`PlanilhaError` quando nenhuma aba pôde ser lida; a
+    exceção não fica em cache, então uma nova tentativa consulta a fonte
     de novo.
     """
     try:
-        aba = abrir_aba(SPREADSHEET_ID, ABA_LOGINS)
-        registros = aba.get_all_records()
+        planilha = abrir_planilha(SPREADSHEET_ID)
+        abas = _abas_do_cadastro(planilha)
     except PlanilhaError:
         raise
     except Exception as exc:
-        logger.exception("Falha ao ler a aba %s", ABA_LOGINS)
+        logger.exception("Falha ao abrir a planilha de logins")
         raise PlanilhaError("Não foi possível ler a planilha de logins.") from exc
 
-    cadastro: list[dict[str, str]] = []
-    for registro in registros or []:
-        tecnico = _texto(_campo(registro, "Técnico", "Tecnico"))
-        login = _texto(_campo(registro, "Login"))
-        user = _texto(_campo(registro, "User"))
-        senha = _texto(_campo(registro, "Pass", "Senha"))
-        perfil = _texto(_campo(registro, "Perfil"))
-        if not (tecnico or login or user):
+    cadastro: list[dict[str, Any]] = []
+    alguma_aba_lida = False
+    for aba in abas:
+        try:
+            registros = aba.get_all_records()
+            alguma_aba_lida = True
+        except Exception:
+            # Uma aba com problema não invalida a outra.
+            logger.exception("Falha ao ler a aba %r", getattr(aba, "title", aba))
             continue
-        cadastro.append(
-            {
-                "tecnico": tecnico,
-                "login": login,
-                "user": user,
-                "pass": senha,
-                "perfil": perfil,
-            }
-        )
+
+        for registro in registros or []:
+            tecnico = _texto(_campo(registro, "Técnico", "Tecnico"))
+            user = _texto(_campo(registro, "User"))
+            senha = _texto(_campo(registro, "Pass", "Senha"))
+            perfil = _texto(_campo(registro, "Perfil"))
+
+            # Colunas de login: a primeira não vazia vira o login canônico
+            # (idealmente o Login/RE, que também aparece na escala).
+            login = ""
+            logins_encontrados: list[str] = []
+            for coluna in COLUNAS_LOGIN:
+                valor = _texto(_campo(registro, coluna))
+                if valor in _LOGIN_VAZIO:
+                    continue
+                if not login:
+                    login = valor
+                logins_encontrados.append(valor)
+
+            if not (tecnico or login or user):
+                continue
+
+            identificadores = [
+                valor for valor in (user, tecnico, *logins_encontrados) if valor
+            ]
+            cadastro.append(
+                {
+                    "tecnico": tecnico,
+                    "login": login,
+                    "user": user,
+                    "pass": senha,
+                    "perfil": perfil,
+                    "identificadores": identificadores,
+                }
+            )
+
+    if not alguma_aba_lida:
+        raise PlanilhaError("Não foi possível ler a planilha de logins.")
     return cadastro
 
 
 def autenticar(identificador: object, senha: object) -> dict[str, str] | None:
-    """Valida credenciais contra a planilha.
+    """Valida credenciais contra o cadastro.
 
-    O identificador pode ser o ``User`` (ex.: ``DENIS.ADMIN``), a matrícula
-    da coluna ``Login`` (ex.: ``Z569935``) ou o nome do técnico.
+    O identificador pode ser o ``User`` (ex.: ``denis.vick``) ou o
+    ``Login/RE`` (ex.: ``7959``). Por compatibilidade também são aceitas
+    as demais colunas de login (``Login TOA``/``Login``) e o nome do
+    técnico.
 
     Retorna o ``user_info`` da sessão em caso de sucesso ou ``None`` quando
     usuário/senha não conferem. Pode levantar :class:`PlanilhaError`.
@@ -137,9 +206,9 @@ def autenticar(identificador: object, senha: object) -> dict[str, str] | None:
         for registro in cadastro
         if alvo
         in {
-            normalizar(registro["user"]),
-            normalizar(registro["login"]),
-            normalizar(registro["tecnico"]),
+            normalizar(alias)
+            for alias in registro.get("identificadores")
+            or [registro.get("user"), registro.get("login"), registro.get("tecnico")]
         }
     ]
     for registro in candidatos:

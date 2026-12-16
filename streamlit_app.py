@@ -1,7 +1,8 @@
 """streamlit_app.py — Página de login do Portal TOTALE.
 
-Valida as credenciais informadas contra a aba ``LOGINS_OPERAÇÃO`` da
-planilha de logins e, em caso de sucesso, grava a sessão
+Valida as credenciais informadas contra o cadastro de logins da
+planilha (aba ``LOGINS_OPERAÇÃO`` + primeira aba) — aceitando **User**
+ou **Login/RE** — e, em caso de sucesso, grava a sessão
 (``authenticated`` / ``user_info`` / ``is_admin``) e direciona o usuário
 para a Visão Geral (``pages/home.py``).
 """
@@ -211,7 +212,7 @@ def _tentar_entrar(usuario: str, senha: str) -> bool:
 with st.form("form_login", clear_on_submit=False):
     usuario = st.text_input(
         "Usuário",
-        placeholder="seu.user, matrícula ou nome",
+        placeholder="seu User ou Login/RE (ex.: 7959)",
         max_chars=64,
         autocomplete="username",
         required=True,
