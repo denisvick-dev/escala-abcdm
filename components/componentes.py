@@ -1419,6 +1419,7 @@ def render_sidebar_portal(
 # acesso cai nela — por isso aparece primeiro.
 PAGINAS_MENU: dict[str, str] = {
     "folgas": "🗓️ Nova Escala 5x2",
+    "equipe": "👥 Escala da Equipe",
     "home": "🏠 Início",
     "producao": "📊 Produtividade",
     "consultivo": "🗣️ Consultivo",
@@ -1481,10 +1482,10 @@ def injetar_css_menu_nomes(
 
     if admin:
         # A conta Admin usa o painel administrativo como entrada principal,
-        # mantendo também o acesso à visão operacional da escala e à
-        # troca de senha.
+        # mantendo também o acesso à visão operacional da escala, à escala
+        # da equipe e à troca de senha.
         for slug in mapa:
-            if slug not in {"admin", "folgas", "trocar_senha"}:
+            if slug not in {"admin", "folgas", "equipe", "trocar_senha"}:
                 regras.append(
                     f'[data-testid="stSidebarNav"] li:has(a[href*="{slug}"]) '
                     '{ display: none !important; }'
