@@ -18,6 +18,9 @@ Colunas reconhecidas (variações entre as abas):
 
 Autenticação aceita o **User** ou o **Login/RE** (e, por segurança
 reversa, as demais colunas de login e o nome do técnico).
+
+A página ``pages/trocar_senha.py`` usa :func:`trocar_senha` para gravar
+uma nova senha (sempre como hash bcrypt) em todas as linhas do usuário.
 """
 
 from __future__ import annotations
@@ -41,6 +44,15 @@ COLUNAS_LOGIN = ("Login/RE", "Login RE", "RE", "Login TOA", "Login")
 
 #: Valores usados como "vazio" nas colunas de login.
 _LOGIN_VAZIO = {"", "-"}
+
+#: Tamanho mínimo aceito para uma senha nova.
+TAMANHO_MINIMO_SENHA = 6
+
+_COLUNAS_LOGIN_NORM = {normalizar(coluna) for coluna in COLUNAS_LOGIN}
+
+
+class SenhaAtualIncorreta(ValueError):
+    """A senha atual informada não confere com o cadastro."""
 
 PERFIS_ADMIN = {
     "ADMIN",
@@ -225,3 +237,134 @@ def autenticar(identificador: object, senha: object) -> dict[str, str] | None:
 def perfil_e_admin(perfil: object) -> bool:
     """Indica se o perfil habilita visão administrativa do portal."""
     return normalizar(perfil) in PERFIS_ADMIN
+
+
+def _indice_coluna(cabecalho: list[str], *nomes: str) -> int | None:
+    """Índice da primeira coluna do cabeçalho que casa com algum nome."""
+    for nome in nomes:
+        alvo = normalizar(nome)
+        if alvo in cabecalho:
+            return cabecalho.index(alvo)
+    return None
+
+
+def trocar_senha(
+    user: object,
+    login: object,
+    senha_atual: object,
+    nova_senha: object,
+) -> int:
+    """Altera a senha do usuário em **todas** as linhas do cadastro.
+
+    Localiza as linhas pela coluna ``User`` (ou pelo ``Login/RE`` quando o
+    usuário da sessão está vazio), confere a senha atual em ao menos uma
+    delas e grava a nova senha como **hash bcrypt** — assim a senha antiga
+    deixa de valer em qualquer aba.
+
+    Retorna o número de linhas atualizadas. Levanta
+    :class:`SenhaAtualIncorreta` ou :class:`ValueError` para regras de
+    negócio e :class:`PlanilhaError` quando a planilha não pode ser lida
+    ou gravada.
+    """
+    atual = str(senha_atual or "").strip()
+    nova = str(nova_senha or "").strip()
+    alvo_user = normalizar(user)
+    alvo_login = normalizar(login)
+
+    if not alvo_user and not alvo_login:
+        raise ValueError("Sessão sem usuário identificado. Entre novamente.")
+
+    try:
+        import bcrypt
+    except ImportError as exc:  # pragma: no cover
+        raise PlanilhaError("Dependência bcrypt não instalada.") from exc
+
+    try:
+        planilha = abrir_planilha(SPREADSHEET_ID)
+        abas = _abas_do_cadastro(planilha)
+    except PlanilhaError:
+        raise
+    except Exception as exc:
+        logger.exception("Falha ao abrir a planilha para troca de senha")
+        raise PlanilhaError(
+            "Não foi possível acessar o cadastro de logins."
+        ) from exc
+
+    linhas_alvo: list[tuple[Any, int, int, str]] = []  # (aba, linha, col Pass, valor)
+    for aba in abas:
+        try:
+            valores = aba.get_all_values()
+        except Exception:
+            logger.exception("Falha ao ler a aba %r", getattr(aba, "title", aba))
+            continue
+        if not valores:
+            continue
+
+        cabecalho = [normalizar(celula) for celula in valores[0]]
+        col_pass = _indice_coluna(cabecalho, "Pass", "Senha")
+        col_user = _indice_coluna(cabecalho, "User")
+        cols_login = [
+            indice
+            for indice, titulo in enumerate(cabecalho)
+            if titulo in _COLUNAS_LOGIN_NORM
+        ]
+        if col_pass is None:
+            continue
+
+        for numero_linha, linha in enumerate(valores[1:], start=2):
+            celulas = [str(celula).strip() for celula in linha]
+            celulas += [""] * max(0, len(cabecalho) - len(celulas))
+
+            if alvo_user:
+                if col_user is None or not celulas[col_user]:
+                    continue
+                if normalizar(celulas[col_user]) != alvo_user:
+                    continue
+            else:
+                bate = any(
+                    celulas[indice]
+                    and normalizar(celulas[indice]) == alvo_login
+                    for indice in cols_login
+                )
+                if not bate:
+                    continue
+
+            linhas_alvo.append((aba, numero_linha, col_pass, celulas[col_pass]))
+
+    if not linhas_alvo:
+        raise ValueError("Usuário não encontrado no cadastro de logins.")
+    if not any(_senha_confere(valor, atual) for *_, valor in linhas_alvo):
+        raise SenhaAtualIncorreta("Senha atual incorreta.")
+    if nova == atual:
+        raise ValueError("A nova senha deve ser diferente da atual.")
+    if len(nova) < TAMANHO_MINIMO_SENHA:
+        raise ValueError(
+            f"A nova senha precisa de ao menos {TAMANHO_MINIMO_SENHA} caracteres."
+        )
+
+    try:
+        nova_hash = bcrypt.hashpw(
+            nova.encode("utf-8"), bcrypt.gensalt(rounds=12)
+        ).decode("utf-8")
+    except Exception as exc:  # pragma: no cover
+        raise PlanilhaError("Não foi possível gerar a nova senha.") from exc
+
+    atualizadas = 0
+    try:
+        for aba, numero_linha, col_pass, _ in linhas_alvo:
+            try:
+                aba.update_cell(numero_linha, col_pass + 1, nova_hash)
+                atualizadas += 1
+            except Exception as exc:
+                logger.exception(
+                    "Falha ao gravar nova senha na linha %s", numero_linha
+                )
+                raise PlanilhaError(
+                    "Não foi possível gravar a nova senha na planilha."
+                ) from exc
+    finally:
+        # A senha mudou: descarta o cache para o próximo login já valer
+        # a nova (mesmo em caso de falha parcial).
+        carregar_logins.clear()
+
+    return atualizadas

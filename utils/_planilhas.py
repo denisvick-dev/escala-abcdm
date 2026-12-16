@@ -15,9 +15,10 @@ from ._texto import normalizar
 
 logger = logging.getLogger(__name__)
 
-# Escopo mínimo de leitura: o portal só consulta as planilhas.
+# Leitura e escrita: além de consultar as planilhas, o portal grava a
+# nova senha (hash bcrypt) no cadastro quando o usuário troca a senha.
 ESCALAS_GOOGLE = [
-    "https://www.googleapis.com/auth/spreadsheets.readonly",
+    "https://www.googleapis.com/auth/spreadsheets",
 ]
 
 

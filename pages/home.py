@@ -1,6 +1,7 @@
 """pages/home.py — Visão Geral unificada do Portal TOTALE.
 
-Página de entrada após o login. Reúne, em uma única leitura, a prévia de
+Página acessível pelo menu (a inicial do portal é a Nova Escala 5x2).
+Reúne, em uma única leitura, a prévia de
 produção, consultivo e indicadores do técnico logado (ou da operação, para
 administradores) e oferece atalhos para as páginas de detalhe.
 

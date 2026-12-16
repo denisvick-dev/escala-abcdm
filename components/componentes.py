@@ -1414,12 +1414,16 @@ def render_sidebar_portal(
 # ====================================================
 # RENOMEAR ITENS DO MENU (helper reutilizável)
 # ====================================================
+# A ordem do dict é a ordem exibida no menu lateral (via CSS `order`).
+# A Nova Escala 5x2 é a página inicial do portal — depois do login o
+# acesso cai nela — por isso aparece primeiro.
 PAGINAS_MENU: dict[str, str] = {
-    "home": "🏠 Início",
     "folgas": "🗓️ Nova Escala 5x2",
+    "home": "🏠 Início",
     "producao": "📊 Produtividade",
     "consultivo": "🗣️ Consultivo",
     "indicadores": "⚡ Indicadores",
+    "trocar_senha": "🔑 Trocar Senha",
     "admin": "🛡️ Admin",
 }
 
@@ -1477,9 +1481,10 @@ def injetar_css_menu_nomes(
 
     if admin:
         # A conta Admin usa o painel administrativo como entrada principal,
-        # mantendo também o acesso à visão operacional da escala.
+        # mantendo também o acesso à visão operacional da escala e à
+        # troca de senha.
         for slug in mapa:
-            if slug not in {"admin", "folgas"}:
+            if slug not in {"admin", "folgas", "trocar_senha"}:
                 regras.append(
                     f'[data-testid="stSidebarNav"] li:has(a[href*="{slug}"]) '
                     '{ display: none !important; }'

@@ -4,7 +4,7 @@ Valida as credenciais informadas contra o cadastro de logins da
 planilha (aba ``LOGINS_OPERAÇÃO`` + primeira aba) — aceitando **User**
 ou **Login/RE** — e, em caso de sucesso, grava a sessão
 (``authenticated`` / ``user_info`` / ``is_admin``) e direciona o usuário
-para a Visão Geral (``pages/home.py``).
+para a página inicial do portal: Nova Escala 5x2 (``pages/folgas.py``).
 """
 
 from __future__ import annotations
@@ -28,9 +28,9 @@ st.set_page_config(
 TENTATIVAS_MAX = 5
 BLOQUEIO_SEGUNDOS = 60
 
-# Sessão já autenticada → segue direto para a Visão Geral.
+# Sessão já autenticada → segue direto para a página inicial (Nova Escala).
 if st.session_state.get("authenticated", False):
-    st.switch_page("pages/home.py")
+    st.switch_page("pages/folgas.py")
 
 # Identidade visual do portal. A página de login é o ponto de entrada e
 # precisa abrir mesmo que o módulo de componentes esteja indisponível.
@@ -148,7 +148,7 @@ def _tentar_entrar(usuario: str, senha: str) -> bool:
     """Valida credenciais e monta a sessão.
 
     Retorna ``True`` quando o usuário autenticou (o chamador deve
-    redirecionar para a Visão Geral) e ``False`` caso contrário — os
+    redirecionar para a página inicial) e ``False`` caso contrário — os
     motivos são exibidos na própria tela.
     """
     if not usuario.strip() or not senha.strip():
@@ -236,7 +236,7 @@ if submetido:
             f"⏳ Muitas tentativas de acesso. Tente novamente em {bloqueio} segundos."
         )
     elif _tentar_entrar(usuario or "", senha or ""):
-        st.switch_page("pages/home.py")
+        st.switch_page("pages/folgas.py")
 
 st.markdown(
     '<div class="login-foot">POWERED BY <b>TOTALE</b></div>',
