@@ -14,7 +14,10 @@ Colunas reconhecidas (variações entre as abas):
 * **User** — identificador usado no login;
 * **Pass** (ou **Senha**) — senha em texto perto ou hash bcrypt
   (``$2b$...``);
-* **Perfil** — ex.: ``ADMIN`` / ``TÉCNICO``.
+* **Perfil** — ex.: ``ADMIN`` / ``TÉCNICO``;
+* **User Admin** — ``Sim`` concede a visão administrativa do portal
+  mesmo quando o Perfil da linha é o papel funcional (ex.: ``ANALISTA``,
+  ``LÍDER``, ``GERENTE``).
 
 Autenticação aceita o **User** ou o **Login/RE** (e, por segurança
 reversa, as demais colunas de login e o nome do técnico).
@@ -160,6 +163,12 @@ def carregar_logins() -> list[dict[str, Any]]:
             user = _texto(_campo(registro, "User"))
             senha = _texto(_campo(registro, "Pass", "Senha"))
             perfil = _texto(_campo(registro, "Perfil"))
+            # A coluna "User Admin" marca quem tem visão administrativa do
+            # portal mesmo quando o Perfil da linha é o papel funcional
+            # (ex.: ANALISTA, LÍDER, GERENTE). É o caso, por exemplo, do
+            # denis.vick na aba LOGINS_OPERAÇÃO.
+            if normalizar(_campo(registro, "User Admin")) == "SIM":
+                perfil = "ADMIN"
 
             # Colunas de login: a primeira não vazia vira o login canônico
             # (idealmente o Login/RE, que também aparece na escala).
@@ -195,6 +204,39 @@ def carregar_logins() -> list[dict[str, Any]]:
     return cadastro
 
 
+def _linhas_da_pessoa(
+    cadastro: list[dict[str, Any]], semente: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Linhas do mesmo colaborador: conexão transitiva por identificador.
+
+    Cada linha carrega seus próprios ``identificadores`` (user, técnico e
+    colunas de login); duas linhas são da mesma pessoa quando dividem ao
+    menos um — é assim que as abas ``LOGINS`` e ``LOGINS_OPERAÇÃO`` se
+    ligam (ex.: pelo RE ``7959``).
+    """
+    ligados = list(semente)
+    visitados = {id(registro) for registro in semente}
+    fila = list(semente)
+    while fila:
+        atual = fila.pop()
+        ids_atual = {
+            normalizar(alias) for alias in atual.get("identificadores") or []
+        }
+        if not ids_atual:
+            continue
+        for outro in cadastro:
+            if id(outro) in visitados:
+                continue
+            ids_outro = {
+                normalizar(alias) for alias in outro.get("identificadores") or []
+            }
+            if ids_atual & ids_outro:
+                visitados.add(id(outro))
+                ligados.append(outro)
+                fila.append(outro)
+    return ligados
+
+
 def autenticar(identificador: object, senha: object) -> dict[str, str] | None:
     """Valida credenciais contra o cadastro.
 
@@ -202,6 +244,11 @@ def autenticar(identificador: object, senha: object) -> dict[str, str] | None:
     ``Login/RE`` (ex.: ``7959``). Por compatibilidade também são aceitas
     as demais colunas de login (``Login TOA``/``Login``) e o nome do
     técnico.
+
+    Quando a pessoa tem mais de uma linha no cadastro (uma por aba), o
+    perfil administrativo vale para a sessão se **qualquer** linha
+    vinculada for admin — assim o login por um papel funcional (ex.:
+    ``ANALISTA``) também recebe a visão de Admin.
 
     Retorna o ``user_info`` da sessão em caso de sucesso ou ``None`` quando
     usuário/senha não conferem. Pode levantar :class:`PlanilhaError`.
@@ -223,13 +270,30 @@ def autenticar(identificador: object, senha: object) -> dict[str, str] | None:
             or [registro.get("user"), registro.get("login"), registro.get("tecnico")]
         }
     ]
+    if not candidatos:
+        return None
+
+    # Linhas da mesma pessoa em outras abas (identificador compartilhado):
+    # usadas apenas para promover o perfil administrativo da sessão.
+    ligados = _linhas_da_pessoa(cadastro, candidatos)
+
     for registro in candidatos:
         if _senha_confere(registro["pass"], informada):
+            perfil = registro["perfil"]
+            if not perfil_e_admin(perfil):
+                perfil = next(
+                    (
+                        outra["perfil"]
+                        for outra in ligados
+                        if perfil_e_admin(outra["perfil"])
+                    ),
+                    perfil,
+                )
             return {
                 "tecnico": registro["tecnico"],
                 "login": registro["login"],
                 "user": registro["user"],
-                "perfil": registro["perfil"],
+                "perfil": perfil,
             }
     return None
 
