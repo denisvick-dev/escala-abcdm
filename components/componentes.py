@@ -1419,6 +1419,8 @@ def render_sidebar_portal(
 # acesso cai nela — por isso aparece primeiro.
 PAGINAS_MENU: dict[str, str] = {
     "folgas": "🗓️ Nova Escala 5x2",
+    "equipe": "👥 Escala da Equipe",
+    "operacao": "📋 Escala da Operação",
     "home": "🏠 Início",
     "producao": "📊 Produtividade",
     "consultivo": "🗣️ Consultivo",
@@ -1436,6 +1438,9 @@ _PERFIS_ADMIN = {
     "SUPERVISOR",
     "COORDENADOR",
 }
+
+#: Itens do menu exibidos somente para administradores.
+SLUGS_SOMENTE_ADMIN = {"admin", "operacao"}
 
 
 def _sessao_e_admin() -> bool:
@@ -1481,18 +1486,22 @@ def injetar_css_menu_nomes(
 
     if admin:
         # A conta Admin usa o painel administrativo como entrada principal,
-        # mantendo também o acesso à visão operacional da escala e à
-        # troca de senha.
+        # mantendo também o acesso à escala da operação, à escala da equipe
+        # e à troca de senha.
+        visiveis = SLUGS_SOMENTE_ADMIN | {"folgas", "equipe", "trocar_senha"}
         for slug in mapa:
-            if slug not in {"admin", "folgas", "trocar_senha"}:
+            if slug not in visiveis:
                 regras.append(
                     f'[data-testid="stSidebarNav"] li:has(a[href*="{slug}"]) '
                     '{ display: none !important; }'
                 )
     else:
-        regras.append(
-            '[data-testid="stSidebarNav"] li:has(a[href*="admin"]) { display: none !important; }'
-        )
+        for slug in sorted(SLUGS_SOMENTE_ADMIN):
+            if slug in mapa:
+                regras.append(
+                    f'[data-testid="stSidebarNav"] li:has(a[href*="{slug}"]) '
+                    '{ display: none !important; }'
+                )
 
     regras.append(
         """
