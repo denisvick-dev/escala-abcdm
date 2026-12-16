@@ -1414,9 +1414,12 @@ def render_sidebar_portal(
 # ====================================================
 # RENOMEAR ITENS DO MENU (helper reutilizável)
 # ====================================================
+# A ordem do dict é a ordem exibida no menu lateral (via CSS `order`).
+# A Nova Escala 5x2 é a página inicial do portal — depois do login o
+# acesso cai nela — por isso aparece primeiro.
 PAGINAS_MENU: dict[str, str] = {
-    "home": "🏠 Início",
     "folgas": "🗓️ Nova Escala 5x2",
+    "home": "🏠 Início",
     "producao": "📊 Produtividade",
     "consultivo": "🗣️ Consultivo",
     "indicadores": "⚡ Indicadores",
