@@ -128,7 +128,7 @@ st.markdown(
       </div>
       <div class="login-title">Escala Operação ABCDM</div>
       <p class="login-sub">
-        Entre para consultar sua escala de folgas, produção e indicadores.
+        Entre para consultar sua escala de folgas e as folgas da equipe, além de registrar solicitações de troca de folga e ausências.
       </p>
       <span class="login-badge">🔒 Acesso restrito aos colaboradores</span>
     </div>
