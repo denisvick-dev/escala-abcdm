@@ -1301,7 +1301,40 @@ def render_sidebar_portal(
     """Card de perfil, logout e rodapé padronizados para todas as páginas.
 
     ``tema="escuro"`` preserva a identidade visual do painel administrativo.
+
+    O fundo da sidebar acompanha o perfil da sessão: **azul Totale** para
+    administradores e **laranja Totale** para os demais perfis.
     """
+    # Injetado por página (depois do tema claro) para sobrescrever o
+    # gradiente neutro em todas as telas autenticadas.
+    cor_sidebar = (
+        "linear-gradient(165deg, #12304A 0%, #1C4A66 100%)"
+        if _sessao_e_admin()
+        else "linear-gradient(165deg, #F37C04 0%, #D47A2A 100%)"
+    )
+    st.markdown(
+        textwrap.dedent(
+            f"""
+        <style>
+        section[data-testid="stSidebar"] {{
+            background: {cor_sidebar} !important;
+        }}
+        section[data-testid="stSidebar"] .sidebar-menu-header,
+        section[data-testid="stSidebar"] .sidebar-section-label {{
+            color: rgba(255, 255, 255, 0.92) !important;
+        }}
+        section[data-testid="stSidebar"] .sidebar-rodape {{
+            color: rgba(255, 255, 255, 0.82) !important;
+        }}
+        section[data-testid="stSidebar"] .sidebar-rodape span {{
+            color: #FFFFFF !important;
+        }}
+        </style>
+        """
+        ).strip(),
+        unsafe_allow_html=True,
+    )
+
     partes = [p for p in (nome or "").split() if p]
     if len(partes) >= 2:
         iniciais = (partes[0][0] + partes[1][0]).upper()
@@ -1401,7 +1434,7 @@ def render_sidebar_portal(
         st.markdown(
             textwrap.dedent(
                 """
-                <div style="text-align:center;font-size:10px;color:#64748B;
+                <div class="sidebar-rodape" style="text-align:center;font-size:10px;color:#64748B;
                      margin-top:18px;font-weight:600;letter-spacing:1px;">
                     POWERED BY <span style="color:#F97316;">TOTALE</span>
                 </div>
