@@ -25,13 +25,8 @@ class PlanilhaError(RuntimeError):
     """Falha ao acessar ou ler uma planilha do Google Drive."""
 
 
-def abrir_aba(spreadsheet_id: str, nome_aba: str | None = None):
-    """Abre a planilha e devolve a aba solicitada.
-
-    ``nome_aba=None`` abre a primeira aba (gid=0). Quando o nome não é
-    encontrado, tenta uma correspondência sem acentos/caixa e, por fim,
-    cai na primeira aba da planilha.
-    """
+def abrir_planilha(spreadsheet_id: str):
+    """Abre a planilha pela chave e devolve o objeto ``gspread.Spreadsheet``."""
     try:
         import gspread
         from google.oauth2.service_account import Credentials
@@ -50,12 +45,22 @@ def abrir_aba(spreadsheet_id: str, nome_aba: str | None = None):
     try:
         credenciais = Credentials.from_service_account_info(info, scopes=ESCALAS_GOOGLE)
         cliente = gspread.authorize(credenciais)
-        planilha = cliente.open_by_key(spreadsheet_id)
+        return cliente.open_by_key(spreadsheet_id)
     except Exception as exc:
         logger.exception("Falha ao abrir a planilha %s", spreadsheet_id)
         raise PlanilhaError(
             "Não foi possível conectar ao Google Sheets agora."
         ) from exc
+
+
+def selecionar_aba(planilha, nome_aba: str | None = None):
+    """Seleciona uma aba da planilha aberta.
+
+    ``nome_aba=None`` retorna a primeira aba (gid=0). Quando o nome não é
+    encontrado, tenta uma correspondência sem acentos/caixa e, por fim,
+    cai na primeira aba da planilha.
+    """
+    import gspread
 
     if nome_aba is None:
         return planilha.sheet1
@@ -70,7 +75,13 @@ def abrir_aba(spreadsheet_id: str, nome_aba: str | None = None):
         # Nome não encontrado: usa a primeira aba como último recurso.
         return planilha.sheet1
     except Exception as exc:
-        logger.exception("Falha ao abrir a aba %s da planilha %s", nome_aba, spreadsheet_id)
+        logger.exception("Falha ao abrir a aba %s", nome_aba)
         raise PlanilhaError(
             f"Não foi possível abrir a aba {nome_aba!r} da planilha."
         ) from exc
+
+
+def abrir_aba(spreadsheet_id: str, nome_aba: str | None = None):
+    """Abre a planilha e devolve a aba solicitada (ver ``selecionar_aba``)."""
+    planilha = abrir_planilha(spreadsheet_id)
+    return selecionar_aba(planilha, nome_aba)

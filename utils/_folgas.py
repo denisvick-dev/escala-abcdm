@@ -113,8 +113,15 @@ def _parsear_escala(
     valores: list[list[str]],
     hoje: date,
     login_por_nome: dict[str, str] | None = None,
+    login_por_re: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Converte a grade bruta da planilha em ``records`` + ``dates``."""
+    """Converte a grade bruta da planilha em ``records`` + ``dates``.
+
+    O campo ``login`` de cada registro é preenchido pelo RE do cadastro de
+    logins (caso exista) e, na falta dele, pelo login vinculado ao nome do
+    colaborador — é esse valor que a sessão do portal usa para localizar a
+    escala do usuário.
+    """
     indice_datas = _linha_de_datas(valores)
     if indice_datas is None or indice_datas == 0:
         return {"records": [], "dates": []}
@@ -133,6 +140,7 @@ def _parsear_escala(
         return {"records": [], "dates": []}
 
     login_por_nome = login_por_nome or {}
+    login_por_re = login_por_re or {}
     registros: list[dict[str, Any]] = []
     grupo = ""
 
@@ -168,7 +176,8 @@ def _parsear_escala(
                 "re": re_colaborador,
                 "funcao": funcao,
                 "grupo": grupo,
-                "login": login_por_nome.get(normalizar(nome), ""),
+                "login": login_por_re.get(normalizar(re_colaborador))
+                or login_por_nome.get(normalizar(nome), ""),
                 "dias": dias,
             }
         )
@@ -205,6 +214,11 @@ def carregar_escala() -> dict[str, Any] | None:
 
     try:
         cadastro = carregar_logins()
+        login_por_re = {
+            normalizar(registro["login"]): registro["login"]
+            for registro in cadastro
+            if registro.get("login")
+        }
         login_por_nome = {
             normalizar(registro["tecnico"]): registro["login"]
             for registro in cadastro
@@ -214,10 +228,10 @@ def carregar_escala() -> dict[str, Any] | None:
         # Sem a base de logins a escala continua útil: as páginas caem na
         # comparação por nome do colaborador.
         logger.warning("Base de logins indisponível; escala sem vínculo de login.")
-        login_por_nome = None
+        login_por_re, login_por_nome = {}, None
 
     hoje = datetime.now(_FUSO).date()
-    dados = _parsear_escala(valores, hoje, login_por_nome)
+    dados = _parsear_escala(valores, hoje, login_por_nome, login_por_re)
     if not dados["records"] or not dados["dates"]:
         return None
     return dados
