@@ -2,7 +2,9 @@
 
 Mostra a grade diária dos técnicos vinculados ao monitor da sessão
 (colunas ``RE Monitor`` / ``Monitor`` da planilha ``Escala ABCDM``).
-Perfis administrativos podem alternar entre todas as equipes.
+Perfis administrativos e o perfil **IQ** (Inspeção de Qualidade) podem
+alternar entre todas as equipes — o IQ não é monitor de nenhuma equipe,
+mas acompanha a escala completa dos técnicos.
 """
 
 from __future__ import annotations
@@ -42,6 +44,10 @@ perfil_logado = str(info_logado.get("perfil", "")).strip()
 is_admin = bool(st.session_state.get("is_admin", False)) or normalizar(perfil_logado) in {
     "ADMIN", "ADM", "ADMINISTRADOR", "GESTOR", "MANAGER", "SUPERVISOR", "COORDENADOR"
 }
+# Perfil IQ (Inspeção de Qualidade) acompanha a escala completa dos
+# técnicos, com o mesmo seletor de equipes do admin — sem acesso às
+# demais áreas administrativas.
+is_iq = normalizar(perfil_logado) == "IQ"
 
 from components.componentes import (
     aplicar_estilo,
@@ -49,6 +55,7 @@ from components.componentes import (
     injetar_css_menu_nomes,
     render_hero_totale_1,
     render_kpi,
+    render_rodape_atualizacao,
     render_section_header,
     render_sidebar_portal,
 )
@@ -160,7 +167,7 @@ registros: list[dict] = []
 grupos: list[tuple[str | None, list[dict]]] = []
 mostrar_grupos = False
 
-if is_admin:
+if is_admin or is_iq:
     mapa_opcoes = {f"{m['nome']} · RE {m['re']}": m["re"] for m in dados["monitores"]}
     opcoes = ["Todas as equipes", *mapa_opcoes]
     padrao = (
@@ -184,7 +191,7 @@ if is_admin:
         ]
         grupos = [(nome_m, equipe) for nome_m, equipe in grupos if equipe]
         titulo_secao = "Todas as equipes"
-        badge_secao = f"{len(registros)} técnicos · {periodo}"
+        badge_prefix = ""
     else:
         re_escolhido = mapa_opcoes[escolha]
         monitor_escolhido = next(
@@ -196,7 +203,7 @@ if is_admin:
         )
         grupos = [(None, registros)]
         titulo_secao = f"Equipe de {monitor_escolhido['nome']}"
-        badge_secao = f"RE {monitor_escolhido['re']} · {len(registros)} técnicos · {periodo}"
+        badge_prefix = f"RE {re_escolhido} · "
 elif monitor_logado:
     registros = sorted(
         equipe_do_monitor(dados, monitor_logado["re"]),
@@ -204,7 +211,7 @@ elif monitor_logado:
     )
     grupos = [(None, registros)]
     titulo_secao = f"Equipe de {monitor_logado['nome']}"
-    badge_secao = f"RE {monitor_logado['re']} · {len(registros)} técnicos · {periodo}"
+    badge_prefix = f"RE {monitor_logado['re']} · "
 else:
     st.warning("Sua conta não está identificada como monitor na escala da equipe.")
     st.caption(
@@ -213,9 +220,33 @@ else:
     )
     st.stop()
 
+# ── Filtro por nome ─────────────────────────────────────────────────
+filtro = st.text_input(
+    "Filtrar por nome",
+    key="filtro_nome_equipe",
+    placeholder="Digite parte do nome do técnico…",
+)
+if filtro:
+    alvo_filtro = normalizar(filtro)
+
+    def _bate_nome(registro: dict) -> bool:
+        return alvo_filtro in normalizar(str(registro.get("nome") or ""))
+
+    registros = [registro for registro in registros if _bate_nome(registro)]
+    grupos = [
+        (nome_m, [registro for registro in equipe if _bate_nome(registro)])
+        for nome_m, equipe in grupos
+    ]
+    grupos = [(nome_m, equipe) for nome_m, equipe in grupos if equipe]
+
 if not registros:
-    st.info("Nenhum técnico vinculado a esta equipe na planilha.")
+    if filtro:
+        st.info(f"Nenhum técnico encontrado para «{filtro}».")
+    else:
+        st.info("Nenhum técnico vinculado a esta equipe na planilha.")
     st.stop()
+
+badge_secao = f"{badge_prefix}{len(registros)} técnicos · {periodo}"
 
 # ── Cabeçalho + KPIs ────────────────────────────────────────────────
 render_section_header("👥", titulo_secao, badge=badge_secao)
@@ -315,7 +346,9 @@ st.markdown(
     "</div>",
     unsafe_allow_html=True,
 )
-st.caption(
+render_rodape_atualizacao(
+    "equipe",
+    carregar_equipe,
     "Fonte: planilha Escala dos técnicos no Google Drive. "
-    "Em caso de divergência, confirme com a liderança."
+    "Em caso de divergência, confirme com a liderança.",
 )

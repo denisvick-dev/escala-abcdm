@@ -43,6 +43,7 @@ from components.componentes import (
     injetar_css_menu_nomes,
     render_hero_totale_1,
     render_kpi,
+    render_rodape_atualizacao,
     render_section_header,
     render_sidebar_portal,
 )
@@ -145,6 +146,27 @@ records: list[dict] = escala["records"]
 datas: list = escala["dates"]
 periodo = f"{datas[0].strftime('%d/%m/%Y')} a {datas[-1].strftime('%d/%m/%Y')}"
 hoje = datetime.now(ZoneInfo("America/Sao_Paulo")).date()
+
+# ── Filtro por nome ─────────────────────────────────────────────────
+filtro = st.text_input(
+    "Filtrar por nome",
+    key="filtro_nome_operacao",
+    placeholder="Digite parte do nome do colaborador…",
+)
+if filtro:
+    alvo_filtro = normalizar(filtro)
+    records = [
+        registro
+        for registro in records
+        if alvo_filtro in normalizar(str(registro.get("nome") or ""))
+    ]
+
+if not records:
+    if filtro:
+        st.info(f"Nenhum colaborador encontrado para «{filtro}».")
+    else:
+        st.warning("Nenhum registro encontrado na escala da operação.")
+    st.stop()
 
 # Agrupa por seção preservando a ordem da planilha.
 ordem_secoes: list[str] = []
@@ -257,7 +279,9 @@ st.markdown(
     "</div>",
     unsafe_allow_html=True,
 )
-st.caption(
+render_rodape_atualizacao(
+    "escala",
+    carregar_escala,
     "Fonte: planilha Escala Operação ABCDM no Google Drive. "
-    "Em caso de divergência, confirme com a liderança."
+    "Em caso de divergência, confirme com a liderança.",
 )
