@@ -2,7 +2,9 @@
 
 Mostra a grade diária dos técnicos vinculados ao monitor da sessão
 (colunas ``RE Monitor`` / ``Monitor`` da planilha ``Escala ABCDM``).
-Perfis administrativos podem alternar entre todas as equipes.
+Perfis administrativos e o perfil **IQ** (Inspeção de Qualidade) podem
+alternar entre todas as equipes — o IQ não é monitor de nenhuma equipe,
+mas acompanha a escala completa dos técnicos.
 """
 
 from __future__ import annotations
@@ -42,6 +44,10 @@ perfil_logado = str(info_logado.get("perfil", "")).strip()
 is_admin = bool(st.session_state.get("is_admin", False)) or normalizar(perfil_logado) in {
     "ADMIN", "ADM", "ADMINISTRADOR", "GESTOR", "MANAGER", "SUPERVISOR", "COORDENADOR"
 }
+# Perfil IQ (Inspeção de Qualidade) acompanha a escala completa dos
+# técnicos, com o mesmo seletor de equipes do admin — sem acesso às
+# demais áreas administrativas.
+is_iq = normalizar(perfil_logado) == "IQ"
 
 from components.componentes import (
     aplicar_estilo,
@@ -161,7 +167,7 @@ registros: list[dict] = []
 grupos: list[tuple[str | None, list[dict]]] = []
 mostrar_grupos = False
 
-if is_admin:
+if is_admin or is_iq:
     mapa_opcoes = {f"{m['nome']} · RE {m['re']}": m["re"] for m in dados["monitores"]}
     opcoes = ["Todas as equipes", *mapa_opcoes]
     padrao = (
