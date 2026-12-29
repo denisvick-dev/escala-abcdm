@@ -8,6 +8,10 @@ A planilha é organizada assim::
     (vazio ×5)        | 16/12 | 17/12 | ...                ← datas (dd/mm)
     8666 | Z693598 | BEATRIZ ... | 7563 | MAICON ... | T | F | ...
 
+A aba Janeiro 2027 usa ``RE | LOGIN | Colaborador | Monitor`` antes das
+colunas diárias e não inclui ``RE Monitor``. Os vínculos existentes são
+mantidos pelo RE do técnico a partir de dezembro; os demais ficam sem equipe.
+
 Cada registro carrega o vínculo com o monitor (``re_monitor`` /
 ``monitor``) para que a página mostre apenas a equipe do monitor
 logado. Os rodapés de totais e legenda são ignorados.
@@ -116,8 +120,12 @@ def _datas_com_ano(
     return melhor[1] if melhor else []
 
 
-def _parsear(valores: list[list[str]], hoje: date) -> dict[str, Any]:
-    """Converte a grade bruta em ``records`` + ``dates`` + ``monitores``."""
+def _parsear(
+    valores: list[list[str]],
+    hoje: date,
+    vinculos_por_re: dict[str, tuple[str, str]] | None = None,
+) -> dict[str, Any]:
+    """Converte a grade bruta nos formatos de cinco ou quatro colunas fixas."""
     vazio = {"records": [], "dates": [], "monitores": []}
     indice_datas = _linha_de_datas(valores)
     if indice_datas is None or indice_datas == 0:
@@ -132,6 +140,36 @@ def _parsear(valores: list[list[str]], hoje: date) -> dict[str, Any]:
     ]
     if len(colunas_data) < 3:
         return vazio
+
+    indice_inicio_dias = colunas_data[0]
+    nomes_colunas = [normalizar(celula) for celula in cabecalho[:indice_inicio_dias]]
+
+    def indice_coluna(*nomes: str, padrao: int | None = None) -> int | None:
+        return next(
+            (
+                indice
+                for indice, nome_coluna in enumerate(nomes_colunas)
+                if nome_coluna in nomes
+            ),
+            padrao,
+        )
+
+    indice_re = indice_coluna("RE", padrao=0)
+    indice_login = indice_coluna("LOGIN", padrao=1)
+    indice_nome = indice_coluna("COLABORADOR", "NOME", padrao=2)
+    indice_re_monitor = indice_coluna("RE MONITOR", padrao=None)
+    indice_monitor = indice_coluna("MONITOR", padrao=None)
+    indice_campos = max(
+        indice
+        for indice in (
+            indice_re,
+            indice_login,
+            indice_nome,
+            indice_re_monitor,
+            indice_monitor,
+        )
+        if indice is not None
+    ) + 1
 
     pares = [
         (
@@ -148,15 +186,40 @@ def _parsear(valores: list[list[str]], hoje: date) -> dict[str, Any]:
     if not datas:
         return vazio
 
+    vinculos_por_re = vinculos_por_re or {}
     registros: list[dict[str, Any]] = []
     for linha in valores[indice_datas + 1 :]:
         celulas = [str(celula).strip() for celula in linha]
-        celulas += [""] * (5 + len(datas) - len(celulas))
-        re_tecnico, login, nome, re_monitor, monitor = celulas[:5]
-        # Linhas de rodapé/legenda não têm vínculo de monitor.
-        if not (re_tecnico and re_monitor):
+        celulas += [""] * max(
+            0,
+            max(indice_campos, indice_inicio_dias + len(datas)) - len(celulas),
+        )
+
+        def valor_coluna(indice: int | None) -> str:
+            return celulas[indice] if indice is not None else ""
+
+        re_tecnico = valor_coluna(indice_re)
+        login = valor_coluna(indice_login)
+        nome = valor_coluna(indice_nome)
+        if not re_tecnico or not nome:
             continue
-        codigos = [codigo.upper() for codigo in celulas[5 : 5 + len(datas)]]
+        re_monitor = valor_coluna(indice_re_monitor)
+        monitor = valor_coluna(indice_monitor)
+        vinculo = (
+            vinculos_por_re.get(normalizar(re_tecnico))
+            or vinculos_por_re.get(normalizar(login))
+        )
+        if vinculo:
+            re_monitor, monitor = vinculo
+        elif not re_monitor and monitor:
+            re_monitor = normalizar(monitor)
+
+        codigos = [
+            codigo.upper()
+            for codigo in celulas[
+                indice_inicio_dias : indice_inicio_dias + len(datas)
+            ]
+        ]
         dias = {
             data: codigo
             for data, codigo in zip(datas, codigos)
@@ -178,6 +241,8 @@ def _parsear(valores: list[list[str]], hoje: date) -> dict[str, Any]:
 
     monitores: dict[str, tuple[str, str]] = {}
     for registro in registros:
+        if not registro["re_monitor"] or not registro["monitor"]:
+            continue
         chave = normalizar(registro["re_monitor"])
         if chave not in monitores:
             monitores[chave] = (registro["re_monitor"], registro["monitor"])
@@ -227,9 +292,9 @@ def equipe_do_monitor(dados: dict[str, Any], re_monitor: str) -> list[dict[str, 
 # ====================================================
 # FONTE DE DADOS (rede)
 # ====================================================
-def _baixar_valores() -> list[list[str]]:
+def _baixar_valores(nome_aba: str | None = ABA_EQUIPE) -> list[list[str]]:
     try:
-        aba = abrir_aba(SPREADSHEET_ID_EQUIPE, ABA_EQUIPE)
+        aba = abrir_aba(SPREADSHEET_ID_EQUIPE, nome_aba)
         return aba.get_all_values()
     except PlanilhaError:
         raise
@@ -239,20 +304,43 @@ def _baixar_valores() -> list[list[str]]:
 
 
 @st.cache_data(show_spinner=False, ttl=300)
-def carregar_equipe() -> dict[str, Any] | None:
+def carregar_equipe(
+    nome_aba: str | None = ABA_EQUIPE,
+) -> dict[str, Any] | None:
     """Carrega a escala dos técnicos (``records`` + ``dates`` + ``monitores``).
+
+    ``nome_aba=None`` seleciona a primeira aba; um nome informado seleciona
+    essa aba da planilha.
 
     Retorna ``None`` quando a fonte está indisponível — a página trata
     esse caso com mensagem própria. O cache pode ser limpo com
     ``carregar_equipe.clear()``.
     """
     try:
-        valores = _baixar_valores()
+        valores = _baixar_valores(nome_aba)
     except PlanilhaError:
         return None
 
     hoje = datetime.now(_FUSO).date()
-    dados = _parsear(valores, hoje)
+    vinculos_por_re: dict[str, tuple[str, str]] = {}
+    if nome_aba == "Janeiro 2027":
+        try:
+            dezembro = _parsear(_baixar_valores("Dezembro 2026"), hoje)
+        except PlanilhaError:
+            logger.warning(
+                "Aba de dezembro indisponível; vínculos de monitor não serão herdados para janeiro."
+            )
+        else:
+            vinculos_por_re = {
+                normalizar(identificador): (
+                    registro["re_monitor"],
+                    registro["monitor"],
+                )
+                for registro in dezembro["records"]
+                for identificador in (registro["re"], registro["login"])
+                if identificador and registro["re_monitor"] and registro["monitor"]
+            }
+    dados = _parsear(valores, hoje, vinculos_por_re)
     if not dados["records"] or not dados["dates"]:
         return None
     cache_info.registrar("equipe")

@@ -1,11 +1,17 @@
 """Escala de folgas da operação — planilha ``Escala Operação ABCDM``.
 
-A planilha é organizada assim::
+A planilha pode usar um dos dois formatos::
 
     Colaborador | RE | Função / Grupo | QUA | QUI | ...   ← rótulos de dia
     (vazio)     |    |                |16/12|17/12| ...   ← datas (dd/mm)
     1. MONITORES DE CAMPO                                 ← seções
     NOME        | 123| Monitor        | T   | F   | ...   ← colaboradores
+
+ou, nas abas mensais::
+
+    RE | COLABORADOR | FUNÇÃO / GRUPO | 01/01 | 02/01 | ... ← datas
+   (vazio)           |                | sex   | sáb   | ... ← rótulos de dia
+    1. MONITORES DE CAMPO                                 ← seções
 
 Os códigos diários (``T``, ``F``, ``FC``…) viram o campo ``dias`` de cada
 registro, com as datas completas (mês/ano resolvidos).
@@ -30,6 +36,10 @@ logger = logging.getLogger(__name__)
 
 SPREADSHEET_ID = "19oY147lhsl2yJPKlxTlv-8z7QorXr2XMd156fzordD4"
 ABA_ESCALA: str | None = None  # primeira aba (gid=0)
+MESES_ESCALA: dict[str, tuple[str | None, int, int]] = {
+    "Dezembro 2026": ("Dezembro 2026", 2026, 12),
+    "Janeiro 2027": ("Janeiro 2027", 2027, 1),
+}
 
 #: Descrição dos códigos usados na escala da operação.
 CODIGOS: dict[str, str] = {
@@ -118,17 +128,52 @@ def _parsear_escala(
 ) -> dict[str, Any]:
     """Converte a grade bruta da planilha em ``records`` + ``dates``.
 
+    Os rótulos dos dias podem estar na linha anterior ou seguinte à linha
+    das datas, conforme o formato da aba.
+
     O campo ``login`` de cada registro é preenchido pelo RE do cadastro de
     logins (caso exista) e, na falta dele, pelo login vinculado ao nome do
     colaborador — é esse valor que a sessão do portal usa para localizar a
     escala do usuário.
     """
     indice_datas = _linha_de_datas(valores)
-    if indice_datas is None or indice_datas == 0:
+    if indice_datas is None:
         return {"records": [], "dates": []}
 
     linha_datas = valores[indice_datas]
-    rotulos = [str(celula).strip() for celula in valores[indice_datas - 1][3:]]
+    indice_rotulos = indice_datas - 1 if indice_datas > 0 else indice_datas + 1
+    indice_cabecalho = max(indice_datas - 1, 0)
+    indice_registros = indice_datas + 1 if indice_datas > 0 else indice_datas + 2
+    if indice_rotulos >= len(valores):
+        return {"records": [], "dates": []}
+    rotulos = [str(celula).strip() for celula in valores[indice_rotulos][3:]]
+    nomes_colunas = [
+        normalizar(celula) for celula in valores[indice_cabecalho][:3]
+    ]
+    indice_nome = next(
+        (
+            indice
+            for indice, nome_coluna in enumerate(nomes_colunas)
+            if nome_coluna in {"COLABORADOR", "NOME"}
+        ),
+        0,
+    )
+    indice_re = next(
+        (
+            indice
+            for indice, nome_coluna in enumerate(nomes_colunas)
+            if nome_coluna in {"RE", "LOGIN/RE", "MATRICULA"}
+        ),
+        1,
+    )
+    indice_funcao = next(
+        (
+            indice
+            for indice, nome_coluna in enumerate(nomes_colunas)
+            if nome_coluna in {"FUNCAO", "FUNCAO / GRUPO", "FUNCAO/GRUPO"}
+        ),
+        2,
+    )
     pares: list[tuple[int, int]] = []
     for celula in linha_datas[3:]:
         correspondencia = _RE_DATA.match(str(celula).strip())
@@ -145,22 +190,24 @@ def _parsear_escala(
     registros: list[dict[str, Any]] = []
     grupo = ""
 
-    for linha in valores[indice_datas + 1 :]:
+    for linha in valores[indice_registros:]:
         celulas = [str(celula).strip() for celula in linha]
         celulas += [""] * (3 + len(datas) - len(celulas))
-        nome = celulas[0]
-        if not nome:
-            continue
-
-        re_colaborador = celulas[1]
-        funcao = celulas[2]
+        nome = celulas[indice_nome]
+        re_colaborador = celulas[indice_re]
+        funcao = celulas[indice_funcao]
         codigos = [codigo.upper() for codigo in celulas[3 : 3 + len(datas)]]
 
-        if not re_colaborador and not any(codigos):
-            # Linha de seção ("1. MONITORES DE CAMPO") ou nota avulsa.
-            secao = _RE_SECAO.match(nome)
+        if not any(codigos):
+            secao = next(
+                (_RE_SECAO.match(celula) for celula in celulas[:3] if celula),
+                None,
+            )
             if secao:
                 grupo = secao.group(1).strip()
+                continue
+
+        if not nome and not re_colaborador:
             continue
 
         dias = {
@@ -189,9 +236,9 @@ def _parsear_escala(
 # ====================================================
 # FONTE DE DADOS (rede)
 # ====================================================
-def _baixar_valores() -> list[list[str]]:
+def _baixar_valores(nome_aba: str | None = ABA_ESCALA) -> list[list[str]]:
     try:
-        aba = abrir_aba(SPREADSHEET_ID, ABA_ESCALA)
+        aba = abrir_aba(SPREADSHEET_ID, nome_aba)
         return aba.get_all_values()
     except PlanilhaError:
         raise
@@ -201,15 +248,20 @@ def _baixar_valores() -> list[list[str]]:
 
 
 @st.cache_data(show_spinner=False, ttl=300)
-def carregar_escala() -> dict[str, Any] | None:
+def carregar_escala(
+    nome_aba: str | None = ABA_ESCALA,
+) -> dict[str, Any] | None:
     """Carrega a escala da operação (``records`` + ``dates``).
+
+    ``nome_aba=None`` seleciona a primeira aba; um nome informado seleciona
+    essa aba da planilha.
 
     Retorna ``None`` quando a fonte está indisponível — as páginas tratam
     esse caso com mensagens próprias. O cache pode ser limpo com
     ``carregar_escala.clear()``.
     """
     try:
-        valores = _baixar_valores()
+        valores = _baixar_valores(nome_aba)
     except PlanilhaError:
         return None
 

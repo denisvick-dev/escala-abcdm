@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 
 import streamlit as st
 
-from utils._folgas import CODIGOS, FOLGAS, carregar_escala
+from utils._folgas import CODIGOS, FOLGAS, MESES_ESCALA, carregar_escala
 from utils._texto import normalizar
 
 st.set_page_config(
@@ -128,8 +128,12 @@ if not is_admin:
     )
     st.stop()
 
+mes_selecionado = st.selectbox(
+    "Mês da escala", list(MESES_ESCALA), key="mes_escala_operacao"
+)
+nome_aba, ano_selecionado, numero_mes_selecionado = MESES_ESCALA[mes_selecionado]
 with st.spinner("Carregando a escala da operação…"):
-    escala = carregar_escala()
+    escala = carregar_escala(nome_aba=nome_aba)
 
 if not escala:
     st.error("Não foi possível acessar a planilha da escala da operação neste momento.")
@@ -143,7 +147,14 @@ if not escala:
     st.stop()
 
 records: list[dict] = escala["records"]
-datas: list = escala["dates"]
+datas: list = [
+    data
+    for data in escala["dates"]
+    if (data.year, data.month) == (ano_selecionado, numero_mes_selecionado)
+]
+if not datas:
+    st.error(f"A aba selecionada não contém datas de {mes_selecionado}.")
+    st.stop()
 periodo = f"{datas[0].strftime('%d/%m/%Y')} a {datas[-1].strftime('%d/%m/%Y')}"
 hoje = datetime.now(ZoneInfo("America/Sao_Paulo")).date()
 

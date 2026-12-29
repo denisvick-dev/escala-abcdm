@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import streamlit as st
 
-from utils._folgas import CODIGOS, FOLGAS, carregar_escala, normalizar
+from utils._folgas import CODIGOS, FOLGAS, MESES_ESCALA, carregar_escala, normalizar
 
 st.set_page_config(
     page_title="Nova Escala 5x2 | TOTALE",
@@ -137,8 +137,10 @@ render_hero_totale_1(
     icone="calendar_month",
     badge="Escala atualizada a partir da planilha operacional",
 )
+mes_selecionado = st.selectbox("Mês da escala", list(MESES_ESCALA), key="mes_escala")
+nome_aba, ano_selecionado, numero_mes_selecionado = MESES_ESCALA[mes_selecionado]
 with st.spinner("Carregando a escala de folgas…"):
-    escala = carregar_escala()
+    escala = carregar_escala(nome_aba=nome_aba)
 
 if not escala:
     st.error("Não foi possível acessar a planilha da escala neste momento.")
@@ -153,13 +155,17 @@ if not escala:
 
 records = escala["records"]
 datas = escala["dates"]
-data_inicio_calendario = datas[0]
-data_limite_jan1 = date(data_inicio_calendario.year + 1, 1, 1)
-data_fim_calendario = (
-    data_limite_jan1
-    if data_inicio_calendario.month == 12 and data_limite_jan1 in datas
-    else datas[-1]
-)
+datas_mes = [
+    data
+    for data in datas
+    if (data.year, data.month) == (ano_selecionado, numero_mes_selecionado)
+]
+if not datas_mes:
+    st.error(f"A aba selecionada não contém datas de {mes_selecionado}.")
+    st.stop()
+
+data_inicio_calendario = datas_mes[0]
+data_fim_calendario = datas_mes[-1]
 datas_calendario = [
     data_inicio_calendario + timedelta(days=offset)
     for offset in range((data_fim_calendario - data_inicio_calendario).days + 1)
@@ -241,7 +247,7 @@ else:
 if modo == "Equipe inteira":
     from utils._folgas_dashboard import render_admin_dashboard
 
-    render_admin_dashboard(records, datas)
+    render_admin_dashboard(records, datas_calendario)
     render_rodape_atualizacao(
         "escala",
         carregar_escala,
@@ -278,13 +284,20 @@ render_kpi(k2, "Próximas folgas", str(len(proximas)), "A partir de hoje", tema=
 render_kpi(k3, "Domingos de folga", str(domingos), "No período da escala", tema="laranja", colorida=True)
 
 meses_nomes = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
-rotulo_inicio = f"{data_inicio_calendario.day} de {meses_nomes[data_inicio_calendario.month - 1]} de {data_inicio_calendario.year}"
-rotulo_fim_dia = "1º" if data_fim_calendario.day == 1 else str(data_fim_calendario.day)
-rotulo_fim = f"{rotulo_fim_dia} de {meses_nomes[data_fim_calendario.month - 1]} de {data_fim_calendario.year}"
 
 st.markdown(
     "<div class='folgas-block-title'>Calendário da escala</div>",
     unsafe_allow_html=True,
+)
+rotulo_inicio_dia = "1º" if data_inicio_calendario.day == 1 else str(data_inicio_calendario.day)
+rotulo_fim_dia = "1º" if data_fim_calendario.day == 1 else str(data_fim_calendario.day)
+rotulo_inicio = (
+    f"{rotulo_inicio_dia} de {meses_nomes[data_inicio_calendario.month - 1]} "
+    f"de {data_inicio_calendario.year}"
+)
+rotulo_fim = (
+    f"{rotulo_fim_dia} de {meses_nomes[data_fim_calendario.month - 1]} "
+    f"de {data_fim_calendario.year}"
 )
 st.markdown(
     f"<div class='folgas-calendar-head'><div><div class='folgas-month-title'>"

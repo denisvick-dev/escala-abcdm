@@ -58,8 +58,8 @@ def selecionar_aba(planilha, nome_aba: str | None = None):
     """Seleciona uma aba da planilha aberta.
 
     ``nome_aba=None`` retorna a primeira aba (gid=0). Quando o nome não é
-    encontrado, tenta uma correspondência sem acentos/caixa e, por fim,
-    cai na primeira aba da planilha.
+    encontrado, tenta uma correspondência sem acentos/caixa e gera erro se
+    ainda assim não houver correspondência.
     """
     import gspread
 
@@ -73,8 +73,7 @@ def selecionar_aba(planilha, nome_aba: str | None = None):
         for aba in planilha.worksheets():
             if normalizar(aba.title) == alvo:
                 return aba
-        # Nome não encontrado: usa a primeira aba como último recurso.
-        return planilha.sheet1
+        raise PlanilhaError(f"A aba {nome_aba!r} não existe na planilha.")
     except Exception as exc:
         logger.exception("Falha ao abrir a aba %s", nome_aba)
         raise PlanilhaError(

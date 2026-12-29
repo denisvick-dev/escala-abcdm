@@ -24,6 +24,7 @@ from utils._escala_equipe import (
     equipe_do_monitor,
     identificar_monitor,
 )
+from utils._folgas import MESES_ESCALA
 from utils._texto import normalizar
 
 st.set_page_config(
@@ -130,8 +131,12 @@ render_hero_totale_1(
     badge="Escala dos técnicos · fonte no Google Drive",
 )
 
+mes_selecionado = st.selectbox(
+    "Mês da escala", list(MESES_ESCALA), key="mes_escala_equipe"
+)
+nome_aba, ano_selecionado, numero_mes_selecionado = MESES_ESCALA[mes_selecionado]
 with st.spinner("Carregando a escala da equipe…"):
-    dados = carregar_equipe()
+    dados = carregar_equipe(nome_aba=nome_aba)
 
 if not dados:
     st.error("Não foi possível acessar a planilha da escala da equipe neste momento.")
@@ -144,7 +149,14 @@ if not dados:
         st.rerun()
     st.stop()
 
-datas: list = dados["dates"]
+datas: list = [
+    data
+    for data in dados["dates"]
+    if (data.year, data.month) == (ano_selecionado, numero_mes_selecionado)
+]
+if not datas:
+    st.error(f"A aba selecionada não contém datas de {mes_selecionado}.")
+    st.stop()
 periodo = f"{datas[0].strftime('%d/%m/%Y')} a {datas[-1].strftime('%d/%m/%Y')}"
 hoje = datetime.now(ZoneInfo("America/Sao_Paulo")).date()
 
@@ -168,10 +180,26 @@ grupos: list[tuple[str | None, list[dict]]] = []
 mostrar_grupos = False
 
 if is_admin or is_iq:
-    mapa_opcoes = {f"{m['nome']} · RE {m['re']}": m["re"] for m in dados["monitores"]}
+    mapa_opcoes = {
+        (
+            f"{m['nome']} · RE {m['re']}"
+            if str(m["re"]).isdigit()
+            else m["nome"]
+        ): m["re"]
+        for m in dados["monitores"]
+    }
     opcoes = ["Todas as equipes", *mapa_opcoes]
+    if any(
+        not registro["re_monitor"] or not registro["monitor"]
+        for registro in dados["records"]
+    ):
+        opcoes.append("Sem monitor atribuído")
     padrao = (
-        f"{monitor_logado['nome']} · RE {monitor_logado['re']}"
+        (
+            f"{monitor_logado['nome']} · RE {monitor_logado['re']}"
+            if str(monitor_logado["re"]).isdigit()
+            else monitor_logado["nome"]
+        )
         if monitor_logado
         else "Todas as equipes"
     )
@@ -190,7 +218,31 @@ if is_admin or is_iq:
             for monitor in dados["monitores"]
         ]
         grupos = [(nome_m, equipe) for nome_m, equipe in grupos if equipe]
+        sem_monitor = [
+            registro
+            for registro in dados["records"]
+            if not registro["re_monitor"] or not registro["monitor"]
+        ]
+        if sem_monitor:
+            grupos.append(
+                (
+                    "Sem monitor atribuído",
+                    sorted(
+                        sem_monitor,
+                        key=lambda registro: normalizar(registro["nome"]),
+                    ),
+                )
+            )
         titulo_secao = "Todas as equipes"
+        badge_prefix = ""
+    elif escolha == "Sem monitor atribuído":
+        registros = [
+            registro
+            for registro in dados["records"]
+            if not registro["re_monitor"] or not registro["monitor"]
+        ]
+        grupos = [(None, registros)]
+        titulo_secao = "Técnicos sem monitor atribuído"
         badge_prefix = ""
     else:
         re_escolhido = mapa_opcoes[escolha]
@@ -203,7 +255,9 @@ if is_admin or is_iq:
         )
         grupos = [(None, registros)]
         titulo_secao = f"Equipe de {monitor_escolhido['nome']}"
-        badge_prefix = f"RE {re_escolhido} · "
+        badge_prefix = (
+            f"RE {re_escolhido} · " if str(re_escolhido).isdigit() else ""
+        )
 elif monitor_logado:
     registros = sorted(
         equipe_do_monitor(dados, monitor_logado["re"]),
@@ -211,7 +265,11 @@ elif monitor_logado:
     )
     grupos = [(None, registros)]
     titulo_secao = f"Equipe de {monitor_logado['nome']}"
-    badge_prefix = f"RE {monitor_logado['re']} · "
+    badge_prefix = (
+        f"RE {monitor_logado['re']} · "
+        if str(monitor_logado["re"]).isdigit()
+        else ""
+    )
 else:
     st.warning("Sua conta não está identificada como monitor na escala da equipe.")
     st.caption(
