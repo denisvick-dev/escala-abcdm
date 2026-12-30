@@ -25,6 +25,7 @@ from utils._home_data import (
     resumo_indicadores,
     resumo_producao,
 )
+from utils._texto import normalizar
 
 st.set_page_config(
     page_title="Início | TOTALE",
@@ -112,27 +113,37 @@ with st.spinner("Reunindo seu resumo..."):
     producao = resumo_producao(nome_logado, login_logado, user_logado, is_admin)
     consultivo = resumo_consultivo(nome_logado, login_logado, user_logado, is_admin)
     qualidade = resumo_indicadores(login_logado, user_logado)
-    if not is_admin and login_logado:
-        try:
-            escala_folgas = carregar_escala()
+    if login_logado or nome_logado:
+        escala_folgas = carregar_escala()
+        registros_folgas = (escala_folgas or {}).get("records", [])
+        registro_folgas = next(
+            (
+                registro
+                for registro in registros_folgas
+                if login_logado
+                and str(registro.get("login", "")).strip().upper()
+                == login_logado.upper()
+            ),
+            None,
+        )
+        if registro_folgas is None and nome_logado:
+            nome_normalizado = normalizar(nome_logado)
             registro_folgas = next(
                 (
                     registro
-                    for registro in (escala_folgas or {}).get("records", [])
-                    if str(registro.get("login", "")).strip().upper() == login_logado.upper()
+                    for registro in registros_folgas
+                    if normalizar(str(registro.get("nome", "")))
+                    == nome_normalizado
                 ),
                 None,
             )
-            if registro_folgas:
-                data_folga_amanha = hoje_local + timedelta(days=1)
-                codigo_amanha = str(
-                    registro_folgas.get("dias", {}).get(data_folga_amanha, "")
-                ).strip().upper()
-                if codigo_amanha in FOLGAS:
-                    folga_proxima = (data_folga_amanha, codigo_amanha)
-        except Exception:
-            # Uma falha na fonte de escala não deve impedir a abertura da página inicial.
-            folga_proxima = None
+        if registro_folgas:
+            data_folga_amanha = hoje_local + timedelta(days=1)
+            codigo_amanha = str(
+                registro_folgas.get("dias", {}).get(data_folga_amanha, "")
+            ).strip().upper()
+            if codigo_amanha in FOLGAS:
+                folga_proxima = (data_folga_amanha, codigo_amanha)
 
 if folga_proxima:
     data_folga, codigo_folga = folga_proxima

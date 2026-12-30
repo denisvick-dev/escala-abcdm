@@ -1,10 +1,11 @@
 import sys
 import unittest
 from copy import deepcopy
-from datetime import date
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
 from unittest.mock import Mock, patch
+from zoneinfo import ZoneInfo
 
 from gspread.utils import a1_to_rowcol
 from streamlit.testing.v1 import AppTest
@@ -16,6 +17,8 @@ from utils import _folgas as folgas
 _DEZEMBRO = "Dezembro 2026"
 _JANEIRO = "Janeiro 2027"
 _PAGINA_EQUIPE = Path(__file__).resolve().parents[1] / "pages" / "equipe.py"
+_PAGINA_OPERACAO = Path(__file__).resolve().parents[1] / "pages" / "operacao.py"
+_PAGINA_HOME = Path(__file__).resolve().parents[1] / "pages" / "home.py"
 
 
 def _aba_simulada(valores):
@@ -267,6 +270,13 @@ class TestEdicaoEscalaEquipe(unittest.TestCase):
         self.assertIn("text-overflow:ellipsis", conteudo)
         self.assertIn(f'title="{nome}"', conteudo)
 
+    def test_grade_editavel_destaca_o_dia_atual(self):
+        app = self.abrir_pagina("ADMIN", is_admin=True)
+        conteudo = "\n".join(bloco.value for bloco in app.markdown)
+
+        self.assertIn("eq-edit-head eq-today", conteudo)
+        self.assertIn("<span class='eq-today-label'>HOJE</span>", conteudo)
+
     def test_admin_edita_celula_sem_marcacao(self):
         app = self.abrir_pagina("ADMIN", is_admin=True)
         app.selectbox(key="mes_escala_equipe").set_value(_JANEIRO).run()
@@ -367,6 +377,41 @@ class TestEdicaoEscalaOperacao(unittest.TestCase):
             with patch.object(folgas.st, "session_state", self.sessao):
                 return folgas.salvar_marcacao_operacao(**argumentos)
 
+    def test_grade_editavel_destaca_o_dia_atual(self):
+        hoje = datetime.now(ZoneInfo("America/Sao_Paulo")).date()
+        mes = f"Teste {hoje.month:02d}/{hoje.year}"
+        dados = {
+            "records": [
+                {
+                    "nome": "Lia Operação",
+                    "re": "1001",
+                    "funcao": "Monitora",
+                    "grupo": "Monitores",
+                    "dias": {hoje: "T"},
+                }
+            ],
+            "dates": [hoje],
+        }
+        app = AppTest.from_file(_PAGINA_OPERACAO)
+        app.session_state["authenticated"] = True
+        app.session_state["is_admin"] = True
+        app.session_state["user_info"] = {"perfil": "ADMIN"}
+
+        with (
+            patch.dict(
+                folgas.MESES_ESCALA,
+                {mes: (mes, hoje.year, hoje.month)},
+                clear=True,
+            ),
+            patch.object(folgas, "carregar_escala", return_value=dados),
+        ):
+            app.run(timeout=10)
+
+        self.assertFalse(app.exception)
+        conteudo = "\n".join(bloco.value for bloco in app.markdown)
+        self.assertIn("op-edit-head op-today", conteudo)
+        self.assertIn("<span class='op-today-label'>HOJE</span>", conteudo)
+
     def test_admin_edita_celula_da_escala_da_operacao(self):
         self.assertTrue(self.salvar())
         self.aba.update.assert_called_once_with(
@@ -391,3 +436,49 @@ class TestEdicaoEscalaOperacao(unittest.TestCase):
         with self.assertRaises(folgas.MarcacaoDesatualizada):
             self.salvar()
         self.aba.update.assert_not_called()
+
+
+class TestAlertaFolgaHome(unittest.TestCase):
+    def test_admin_recebe_alerta_quando_amanha_e_dia_de_folga(self):
+        amanha = datetime.now(ZoneInfo("America/Sao_Paulo")).date() + timedelta(days=1)
+        dados_escala = {
+            "records": [
+                {
+                    "login": "2001",
+                    "nome": "Lia Exemplo",
+                    "dias": {amanha: "FC"},
+                }
+            ],
+            "dates": [amanha],
+        }
+        app = AppTest.from_file(_PAGINA_HOME)
+        app.session_state["authenticated"] = True
+        app.session_state["is_admin"] = True
+        app.session_state["user_info"] = {
+            "perfil": "ADMIN",
+            "login": "2001",
+            "tecnico": "Lia Exemplo",
+        }
+
+        with (
+            patch.object(folgas, "carregar_escala", return_value=dados_escala),
+            patch(
+                "utils._home_data.resumo_producao",
+                return_value={"ok": False, "motivo": "teste"},
+            ),
+            patch(
+                "utils._home_data.resumo_consultivo",
+                return_value={"ok": False, "motivo": "teste"},
+            ),
+            patch(
+                "utils._home_data.resumo_indicadores",
+                return_value={"ok": False, "motivo": "teste"},
+            ),
+            patch("streamlit.page_link", return_value=None),
+        ):
+            app.run(timeout=10)
+
+        self.assertFalse(app.exception)
+        conteudo = "\n".join(bloco.value for bloco in app.markdown)
+        self.assertIn("Sua folga é amanhã!", conteudo)
+        self.assertIn("Folga compensatória", conteudo)

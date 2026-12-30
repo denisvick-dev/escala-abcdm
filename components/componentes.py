@@ -1259,6 +1259,26 @@ def aplicar_tema_claro() -> None:
             color: #1F2937 !important;
             border-color: #CBD5E1 !important;
         }
+        .stSelectbox [data-baseweb="select"] > div {
+            min-height: 44px !important;
+            border: 1px solid #CBD5E1 !important;
+            border-radius: 12px !important;
+            background: linear-gradient(135deg, #FFFFFF 0%, #F8FAFC 100%) !important;
+            box-shadow: 0 3px 10px rgba(15, 43, 71, 0.07) !important;
+            transition: border-color 0.15s ease, box-shadow 0.15s ease !important;
+        }
+        .stSelectbox [data-baseweb="select"] > div:hover {
+            border-color: #94A3B8 !important;
+            box-shadow: 0 5px 14px rgba(15, 43, 71, 0.11) !important;
+        }
+        .stSelectbox [data-baseweb="select"] > div:focus-within {
+            border-color: #F37C04 !important;
+            box-shadow: 0 0 0 3px rgba(243, 124, 4, 0.16) !important;
+        }
+        .stSelectbox [data-baseweb="select"] [role="combobox"] {
+            color: #0F2E52 !important;
+            font-weight: 650 !important;
+        }
         [data-baseweb="popover"] * {
             color: #1F2937 !important;
             background-color: #FFFFFF !important;

@@ -103,6 +103,19 @@ st.markdown(
       .eq-table tbody tr:not(.eq-grupo):nth-child(even) .eq-td { background:#F8FAFC; }
       .eq-table tbody tr:not(.eq-grupo):hover .eq-td { background:#F1F7FC; }
       .eq-today { background:#FFF2A8 !important; }
+      .eq-th.eq-today, .eq-edit-head.eq-today {
+        background:#FFF0D9 !important; color:#9A3412; box-shadow:inset 0 -3px #F37C04;
+      }
+      .eq-td.eq-today { background:#FFF8E7 !important; box-shadow:inset 1px 0 #F4C37A,inset -1px 0 #F4C37A; }
+      .eq-today-label { display:inline-block; margin-top:3px; color:#C2410C; font-size:8px;
+        font-weight:950; letter-spacing:.08em; }
+      .st-key-equipe_grade_editavel [class*="st-key-eq-today-cell"] {
+        padding:2px; border-radius:9px; background:#FFF2A8;
+        box-shadow:inset 0 0 0 1px #F4C37A;
+      }
+      .st-key-equipe_grade_editavel [class*="st-key-eq-today-cell"] button {
+        outline:1px solid #F37C04; outline-offset:0;
+      }
       .eq-chip { display:inline-block; min-width:36px; padding:3px 7px; border-radius:7px;
         font-size:11px; font-weight:900; letter-spacing:.02em; }
       .eq-work { background:#E5E7EB; color:#334155; }
@@ -490,9 +503,16 @@ def render_grade(
                 cabecalho[0].markdown("<div class='eq-edit-head'>Técnico</div>", unsafe_allow_html=True)
                 cabecalho[1].markdown("<div class='eq-edit-head'>RE</div>", unsafe_allow_html=True)
                 for coluna, dia in zip(cabecalho[2:], datas_grade):
+                    destaque_hoje = " eq-today" if dia == hoje else ""
+                    rotulo_hoje = (
+                        "<span class='eq-today-label'>HOJE</span>"
+                        if dia == hoje
+                        else ""
+                    )
                     coluna.markdown(
-                        "<div class='eq-edit-head'>"
-                        f"{dia:%d/%m}<br><small>{dias_semana[dia.weekday()]}</small></div>",
+                        f"<div class='eq-edit-head{destaque_hoje}'>"
+                        f"{dia:%d/%m}<br><small>{dias_semana[dia.weekday()]}</small>"
+                        f"{rotulo_hoje}</div>",
                         unsafe_allow_html=True,
                     )
 
@@ -517,7 +537,12 @@ def render_grade(
                     for coluna, dia in zip(linha[2:], datas_grade):
                         codigo = str(registro["dias"].get(dia, "") or "").upper()
                         classe = _classe_dia(codigo).removeprefix("eq-") if codigo else "empty"
-                        coluna.button(
+                        celula = (
+                            coluna.container(key=f"eq-today-cell-{indice_registro}")
+                            if dia == hoje
+                            else coluna
+                        )
+                        celula.button(
                             codigo or "—",
                             key=f"eq-cell-{classe}-{indice_registro}-{dia:%Y%m%d}",
                             help=(
@@ -539,9 +564,12 @@ def render_grade(
     ]
     for dia in datas_grade:
         classe = " eq-today" if dia == hoje else ""
+        rotulo_hoje = (
+            "<span class='eq-today-label'>HOJE</span>" if dia == hoje else ""
+        )
         partes.append(
             f"<th class='eq-th{classe}'><div class='eq-dia'>{dia.strftime('%d/%m')}</div>"
-            f"<div class='eq-semana'>{dias_semana[dia.weekday()]}</div></th>"
+            f"<div class='eq-semana'>{dias_semana[dia.weekday()]}</div>{rotulo_hoje}</th>"
         )
     partes.append("</tr></thead><tbody>")
 
