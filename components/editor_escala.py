@@ -7,7 +7,12 @@ from datetime import date
 import streamlit as st
 
 from components.componentes import render_section_header
-from utils._escala_equipe import CODIGOS, MarcacaoDesatualizada, salvar_marcacao_tecnico
+from utils._escala_equipe import (
+    CODIGOS,
+    CODIGOS_EDITAVEIS,
+    MarcacaoDesatualizada,
+    salvar_marcacao_tecnico,
+)
 from utils._planilhas import PlanilhaError
 from utils._texto import normalizar
 
@@ -58,7 +63,7 @@ def render_editor_escala(mes_escala: str, registros: list[dict], datas: list[dat
         st.text(f"Marcação atual: {_rotulo_codigo(atual)}")
         codigo = st.selectbox(
             "Nova marcação",
-            list(CODIGOS),
+            list(CODIGOS_EDITAVEIS),
             index=None,
             format_func=_rotulo_codigo,
             placeholder="Selecione a nova marcação…",

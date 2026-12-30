@@ -38,25 +38,31 @@ logger = logging.getLogger(__name__)
 SPREADSHEET_ID_EQUIPE = "1M4PURv2GlzpZkDu3_gfmIsU7hXxlzUwdgA3b91assiM"
 ABA_EQUIPE: str | None = None  # primeira aba (gid=0)
 
-#: Descrição dos códigos diários da escala dos técnicos.
-CODIGOS: dict[str, str] = {
+#: Códigos oferecidos para novas marcações na escala dos técnicos.
+CODIGOS_EDITAVEIS: dict[str, str] = {
     "T": "Trabalho",
     "F": "Folga",
+    "FT": "Folga trabalhada",
     "FC": "Folga compensatória",
     "FF": "Feriado / descanso",
     "PD": "Plantão domingo",
     "PF": "Plantão feriado",
+    "BH": "Banco de horas",
     "ATEST.": "Atestado",
-    "SUSP": "Suspenso",
+    "LIC.": "Licença",
+    "SUSP.": "Suspensão",
     "INOP.": "Inapto / afastamento",
     "FÉRIAS": "Férias",
 }
 
+#: Mantém a descrição de suspensões antigas gravadas sem o ponto.
+CODIGOS: dict[str, str] = {**CODIGOS_EDITAVEIS, "SUSP": CODIGOS_EDITAVEIS["SUSP."]}
+
 #: Códigos contados como descanso no período.
 FOLGAS: set[str] = {"F", "FC", "FF"}
 
-#: Códigos de ausência por atestado/suspensão/férias.
-AFASTAMENTOS: set[str] = {"ATEST.", "SUSP", "INOP.", "FÉRIAS"}
+#: Códigos de ausência e afastamento.
+AFASTAMENTOS: set[str] = {"ATEST.", "LIC.", "SUSP.", "SUSP", "INOP.", "FÉRIAS"}
 
 _DIAS_SEMANA = {
     "SEG": 0,
@@ -387,7 +393,7 @@ def salvar_marcacao_tecnico(
         raise ValueError("Selecione uma data do mês da escala.")
 
     codigo = str(codigo or "").strip().upper()
-    if codigo not in CODIGOS:
+    if codigo not in CODIGOS_EDITAVEIS:
         raise ValueError("Selecione um código válido da escala dos técnicos.")
 
     re_alvo, login_alvo = normalizar(re_tecnico), normalizar(login)

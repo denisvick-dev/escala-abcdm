@@ -11,6 +11,7 @@ exclusiva das sessões administrativas.
 from __future__ import annotations
 
 import html
+import logging
 import textwrap
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -24,10 +25,12 @@ from utils._escala_equipe import (
     carregar_equipe,
     equipe_do_monitor,
     identificar_monitor,
-    sessao_pode_editar_escala,
 )
 from utils._folgas import MESES_ESCALA
+from utils._logins import perfil_e_admin
 from utils._texto import normalizar
+
+logger = logging.getLogger(__name__)
 
 st.set_page_config(
     page_title="Escala da Equipe | TOTALE",
@@ -44,7 +47,7 @@ nome_logado = str(info_logado.get("tecnico", "")).strip()
 login_logado = str(info_logado.get("login", "")).strip().upper()
 user_logado = str(info_logado.get("user", "")).strip()
 perfil_logado = str(info_logado.get("perfil", "")).strip()
-is_admin = sessao_pode_editar_escala()
+is_admin = bool(st.session_state.get("is_admin", False)) or perfil_e_admin(perfil_logado)
 # Perfil IQ (Inspeção de Qualidade) acompanha a escala completa dos
 # técnicos, com o mesmo seletor de equipes do admin — sem acesso às
 # demais áreas administrativas.
@@ -60,7 +63,6 @@ from components.componentes import (
     render_section_header,
     render_sidebar_portal,
 )
-from components.editor_escala import render_editor_escala
 
 _FONTE = (
     "Fonte: planilha Escala dos técnicos no Google Drive. "
@@ -179,8 +181,18 @@ with conteudo:
         st.stop()
 
     if editando:
-        render_editor_escala(mes_selecionado, dados["records"], datas)
-        render_rodape_atualizacao("equipe", carregar_equipe, _FONTE)
+        # Um editor indisponível não deve bloquear a consulta da escala.
+        try:
+            from components.editor_escala import render_editor_escala
+        except ImportError:
+            logger.exception("Não foi possível carregar o editor da escala dos técnicos")
+            st.error(
+                "Não foi possível carregar o editor. Atualize os arquivos do portal e "
+                "reinicie o Streamlit. A aba **Consultar escala** continua disponível."
+            )
+        else:
+            render_editor_escala(mes_selecionado, dados["records"], datas)
+            render_rodape_atualizacao("equipe", carregar_equipe, _FONTE)
         st.stop()
 
 periodo = f"{datas[0].strftime('%d/%m/%Y')} a {datas[-1].strftime('%d/%m/%Y')}"
@@ -338,12 +350,12 @@ with consulta:
 
 tem_hoje = hoje in datas
 if tem_hoje:
-    trabalhando = sum(1 for r in registros if r["dias"].get(hoje) == "T")
+    trabalhando = sum(1 for r in registros if r["dias"].get(hoje) in {"T", "FT"})
     folgas_hoje = sum(1 for r in registros if r["dias"].get(hoje) in FOLGAS)
     afastados_hoje = sum(1 for r in registros if r["dias"].get(hoje) in AFASTAMENTOS)
     sub_hoje = f"Hoje, {hoje.strftime('%d/%m')}"
     sub_folga = "F · FC · FF"
-    sub_afast = "Atestado · férias · suspensão"
+    sub_afast = "Atestado · licença · férias · suspensão"
 else:
     trabalhando = folgas_hoje = afastados_hoje = None
     sub_hoje = sub_folga = sub_afast = "Fora do período da escala"
@@ -359,6 +371,7 @@ render_kpi(k4, "Afastados hoje", "—" if afastados_hoje is None else str(afasta
 def _classe_dia(codigo: str) -> str:
     return {
         "T": "eq-work",
+        "FT": "eq-work",
         "F": "eq-off",
         "FC": "eq-comp",
         "FF": "eq-holiday",
@@ -423,10 +436,14 @@ with consulta:
     st.markdown(
         "<div class='eq-legend'>"
         "<span class='eq-leg eq-work'><b>T</b> Trabalho</span>"
+        "<span class='eq-leg eq-work'><b>FT</b> Folga trabalhada</span>"
         "<span class='eq-leg eq-off'><b>F</b> Folga</span>"
         "<span class='eq-leg'><b>FC</b> Folga compensatória</span>"
         "<span class='eq-leg eq-holiday'><b>FF</b> Feriado / descanso</span>"
         "<span class='eq-leg eq-plantao'><b>PD/PF</b> Plantão</span>"
+        "<span class='eq-leg eq-other'><b>BH</b> Banco de horas</span>"
+        "<span class='eq-leg eq-other'><b>LIC.</b> Licença</span>"
+        "<span class='eq-leg eq-other'><b>SUSP.</b> Suspensão</span>"
         "<span class='eq-leg eq-other'><b>ATEST./FÉRIAS</b> Atestado, férias ou afastamento</span>"
         "</div>",
         unsafe_allow_html=True,
