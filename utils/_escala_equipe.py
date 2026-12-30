@@ -28,6 +28,8 @@ from zoneinfo import ZoneInfo
 import streamlit as st
 
 from . import _cache_info as cache_info
+from ._folgas import MESES_ESCALA
+from ._logins import perfil_e_admin
 from ._planilhas import PlanilhaError, abrir_aba
 from ._texto import normalizar
 
@@ -67,6 +69,18 @@ _DIAS_SEMANA = {
 }
 _RE_DATA = re.compile(r"^(\d{1,2})/(\d{1,2})$")
 _FUSO = ZoneInfo("America/Sao_Paulo")
+
+
+class MarcacaoDesatualizada(ValueError):
+    """A marcação da planilha mudou depois de ser exibida no editor."""
+
+
+def sessao_pode_editar_escala() -> bool:
+    """Somente sessões autenticadas com perfil administrativo podem gravar."""
+    if not st.session_state.get("authenticated", False):
+        return False
+    info = st.session_state.get("user_info", {}) or {}
+    return bool(st.session_state.get("is_admin", False)) or perfil_e_admin(info.get("perfil"))
 
 
 # ====================================================
@@ -125,8 +139,8 @@ def _parsear(
     hoje: date,
     vinculos_por_re: dict[str, tuple[str, str]] | None = None,
 ) -> dict[str, Any]:
-    """Converte a grade bruta nos formatos de cinco ou quatro colunas fixas."""
-    vazio = {"records": [], "dates": [], "monitores": []}
+    """Converte a grade bruta, preservando as posições reais na planilha."""
+    vazio = {"records": [], "dates": [], "monitores": [], "colunas_data": {}}
     indice_datas = _linha_de_datas(valores)
     if indice_datas is None or indice_datas == 0:
         return vazio
@@ -188,12 +202,11 @@ def _parsear(
 
     vinculos_por_re = vinculos_por_re or {}
     registros: list[dict[str, Any]] = []
-    for linha in valores[indice_datas + 1 :]:
+    for numero_linha, linha in enumerate(
+        valores[indice_datas + 1 :], start=indice_datas + 2
+    ):
         celulas = [str(celula).strip() for celula in linha]
-        celulas += [""] * max(
-            0,
-            max(indice_campos, indice_inicio_dias + len(datas)) - len(celulas),
-        )
+        celulas += [""] * max(0, max(indice_campos, colunas_data[-1] + 1) - len(celulas))
 
         def valor_coluna(indice: int | None) -> str:
             return celulas[indice] if indice is not None else ""
@@ -214,16 +227,10 @@ def _parsear(
         elif not re_monitor and monitor:
             re_monitor = normalizar(monitor)
 
-        codigos = [
-            codigo.upper()
-            for codigo in celulas[
-                indice_inicio_dias : indice_inicio_dias + len(datas)
-            ]
-        ]
         dias = {
-            data: codigo
-            for data, codigo in zip(datas, codigos)
-            if codigo
+            dia: celulas[coluna].upper()
+            for dia, coluna in zip(datas, colunas_data)
+            if celulas[coluna]
         }
         registros.append(
             {
@@ -233,6 +240,7 @@ def _parsear(
                 "re_monitor": re_monitor,
                 "monitor": monitor,
                 "dias": dias,
+                "linha_planilha": numero_linha,
             }
         )
 
@@ -251,7 +259,12 @@ def _parsear(
         key=lambda monitor: normalizar(monitor["nome"]),
     )
 
-    return {"records": registros, "dates": datas, "monitores": lista_monitores}
+    return {
+        "records": registros,
+        "dates": datas,
+        "monitores": lista_monitores,
+        "colunas_data": {dia: coluna + 1 for dia, coluna in zip(datas, colunas_data)},
+    }
 
 
 def identificar_monitor(
@@ -321,11 +334,14 @@ def carregar_equipe(
     except PlanilhaError:
         return None
 
-    hoje = datetime.now(_FUSO).date()
+    referencia = next(
+        (date(ano, mes, 1) for aba, ano, mes in MESES_ESCALA.values() if aba == nome_aba),
+        datetime.now(_FUSO).date(),
+    )
     vinculos_por_re: dict[str, tuple[str, str]] = {}
     if nome_aba == "Janeiro 2027":
         try:
-            dezembro = _parsear(_baixar_valores("Dezembro 2026"), hoje)
+            dezembro = _parsear(_baixar_valores("Dezembro 2026"), date(2026, 12, 1))
         except PlanilhaError:
             logger.warning(
                 "Aba de dezembro indisponível; vínculos de monitor não serão herdados para janeiro."
@@ -340,8 +356,87 @@ def carregar_equipe(
                 for identificador in (registro["re"], registro["login"])
                 if identificador and registro["re_monitor"] and registro["monitor"]
             }
-    dados = _parsear(valores, hoje, vinculos_por_re)
+    dados = _parsear(valores, referencia, vinculos_por_re)
     if not dados["records"] or not dados["dates"]:
         return None
     cache_info.registrar("equipe")
     return dados
+
+
+def salvar_marcacao_tecnico(
+    mes_escala: str,
+    *,
+    re_tecnico: str,
+    login: str,
+    dia: date,
+    codigo: str,
+    codigo_exibido: str,
+) -> bool:
+    """Grava uma situação diária na aba do mês. Retorna False se já for igual.
+
+    Reconsulta a fonte para localizar a célula por RE, login e data, sem
+    confiar nas posições de uma grade em cache (linhas podem ter mudado).
+    """
+    if not sessao_pode_editar_escala():
+        raise PermissionError("Somente administradores podem editar a escala dos técnicos.")
+
+    if mes_escala not in MESES_ESCALA:
+        raise ValueError("Selecione um mês disponível na escala.")
+    nome_aba, ano, mes = MESES_ESCALA[mes_escala]
+    if not isinstance(dia, date) or (dia.year, dia.month) != (ano, mes):
+        raise ValueError("Selecione uma data do mês da escala.")
+
+    codigo = str(codigo or "").strip().upper()
+    if codigo not in CODIGOS:
+        raise ValueError("Selecione um código válido da escala dos técnicos.")
+
+    re_alvo, login_alvo = normalizar(re_tecnico), normalizar(login)
+    if not re_alvo:
+        raise ValueError("Selecione um técnico da escala.")
+
+    try:
+        aba = abrir_aba(SPREADSHEET_ID_EQUIPE, nome_aba)
+        valores = aba.get_all_values()
+    except PlanilhaError:
+        raise
+    except Exception as exc:
+        logger.exception("Falha ao consultar a escala dos técnicos para edição")
+        raise PlanilhaError("Não foi possível consultar a escala antes de gravar.") from exc
+
+    dados = _parsear(valores, date(ano, mes, 1))
+    alvos = [
+        registro
+        for registro in dados["records"]
+        if (normalizar(registro["re"]), normalizar(registro["login"])) == (re_alvo, login_alvo)
+    ]
+    if len(alvos) != 1 or dados["dates"].count(dia) != 1:
+        raise ValueError(
+            "Não foi possível localizar uma única célula para esse técnico e essa data. "
+            "Atualize a escala ou confira os dados na planilha."
+        )
+
+    registro = alvos[0]
+    atual = registro["dias"].get(dia, "")
+    if atual != codigo_exibido:
+        carregar_equipe.clear()
+        raise MarcacaoDesatualizada(
+            "A marcação mudou na planilha desde que foi exibida. Nenhuma alteração foi salva. "
+            "Clique em Atualizar para revisar a marcação antes de tentar novamente."
+        )
+    if atual == codigo:
+        return False
+
+    try:
+        from gspread.utils import rowcol_to_a1
+
+        celula = rowcol_to_a1(registro["linha_planilha"], dados["colunas_data"][dia])
+        aba.update(range_name=celula, values=[[codigo]], raw=True)
+    except Exception as exc:
+        logger.exception("Falha ao gravar a marcação da escala dos técnicos")
+        raise PlanilhaError(
+            "Não consegui salvar na planilha. Verifique se a conta de serviço do portal "
+            "tem permissão de edição na planilha da escala dos técnicos e tente novamente."
+        ) from exc
+
+    carregar_equipe.clear()
+    return True

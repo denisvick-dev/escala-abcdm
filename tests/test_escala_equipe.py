@@ -1,0 +1,185 @@
+from copy import deepcopy
+from datetime import date
+from pathlib import Path
+import unittest
+from unittest.mock import Mock, patch
+
+from gspread.utils import a1_to_rowcol
+from streamlit.testing.v1 import AppTest
+
+from utils import _escala_equipe as escala
+
+
+_DEZEMBRO = "Dezembro 2026"
+_JANEIRO = "Janeiro 2027"
+_PAGINA_EQUIPE = Path(__file__).resolve().parents[1] / "pages" / "equipe.py"
+
+
+def _aba_simulada(valores):
+    aba = Mock()
+    aba.get_all_values.side_effect = lambda: deepcopy(valores)
+
+    def gravar(*, range_name, values, raw):
+        linha, coluna = a1_to_rowcol(range_name)
+        alvo = valores[linha - 1]
+        alvo.extend([""] * (coluna - len(alvo)))
+        alvo[coluna - 1] = values[0][0]
+
+    aba.update.side_effect = gravar
+    return aba
+
+
+class TestEdicaoEscalaEquipe(unittest.TestCase):
+    def setUp(self):
+        self.dezembro = [
+            ["Escala de teste"],
+            ["RE", "LOGIN", "Colaborador", "RE Monitor", "Monitor", "TER", "Notas", "QUA", "QUI", "SEX"],
+            ["", "", "", "", "", "29/12", "", "30/12", "31/12", "01/01"],
+            [],
+            ["1001", "TESTE1", "Lia Exemplo", "2001", "Monitor Um", "T", "Manter nota", "F", "T", "F"],
+            ["1002", "TESTE2", "Rui Exemplo", "2002", "Monitor Dois", "F", "", "T", "T", "T"],
+            ["Totais"],
+        ]
+        self.janeiro = [
+            ["RE", "LOGIN", "Colaborador", "Monitor", "SEX", "SÁB", "DOM"],
+            ["", "", "", "", "01/01", "02/01", "03/01"],
+            ["1001", "TESTE1", "Lia Exemplo", "Monitor Um", "F", "T"],
+        ]
+        self.abas = {
+            _DEZEMBRO: _aba_simulada(self.dezembro),
+            _JANEIRO: _aba_simulada(self.janeiro),
+        }
+        self.abrir = self.enterContext(
+            patch.object(escala, "abrir_aba", side_effect=lambda _id, nome: self.abas[nome])
+        )
+        self.sessao = {"authenticated": True, "user_info": {"perfil": "ADMIN"}}
+        escala.carregar_equipe.clear()
+        self.addCleanup(escala.carregar_equipe.clear)
+
+    def salvar(self, **mudancas):
+        argumentos = {
+            "mes_escala": _DEZEMBRO,
+            "re_tecnico": "1001",
+            "login": "TESTE1",
+            "dia": date(2026, 12, 30),
+            "codigo": "FC",
+            "codigo_exibido": "F",
+        }
+        argumentos.update(mudancas)
+        with patch.object(escala.st, "session_state", self.sessao):
+            return escala.salvar_marcacao_tecnico(**argumentos)
+
+    def test_so_edita_celula_do_tecnico_e_recarrega_consulta(self):
+        dia = date(2026, 12, 30)
+        antes = escala.carregar_equipe(nome_aba=_DEZEMBRO)
+        self.assertEqual(antes["records"][0]["dias"][dia], "F")
+        # A linha do técnico mudou depois da consulta e há uma coluna de notas entre dias.
+        self.dezembro.insert(4, [])
+        esperado = deepcopy(self.dezembro)
+        esperado[5][7] = "FC"
+
+        self.assertTrue(self.salvar())
+
+        self.abas[_DEZEMBRO].update.assert_called_once_with(range_name="H6", values=[["FC"]], raw=True)
+        self.assertEqual(self.dezembro, esperado)
+        self.assertEqual(escala.carregar_equipe(nome_aba=_DEZEMBRO)["records"][0]["dias"][dia], "FC")
+        self.abrir.assert_called_with(escala.SPREADSHEET_ID_EQUIPE, _DEZEMBRO)
+        self.abas[_JANEIRO].update.assert_not_called()
+
+    def test_edita_marcacao_vazia_na_aba_de_janeiro(self):
+        dia = date(2027, 1, 3)
+        self.assertTrue(self.salvar(mes_escala=_JANEIRO, dia=dia, codigo="FÉRIAS", codigo_exibido=""))
+        self.abas[_JANEIRO].update.assert_called_once_with(range_name="G3", values=[["FÉRIAS"]], raw=True)
+        self.abas[_DEZEMBRO].update.assert_not_called()
+        registro = escala.carregar_equipe(nome_aba=_JANEIRO)["records"][0]
+        self.assertEqual(registro["dias"][dia], "FÉRIAS")
+        self.assertEqual(registro["re_monitor"], "2001")
+
+    def test_bloqueia_sessoes_sem_permissao_antes_de_acessar_planilha(self):
+        for sessao in (
+            {"authenticated": True, "user_info": {"perfil": "IQ"}},
+            {"authenticated": True, "user_info": {"perfil": "MONITOR"}},
+            {"authenticated": True, "user_info": {"perfil": "TÉCNICO"}},
+            {"authenticated": False, "is_admin": True},
+        ):
+            with self.subTest(sessao=sessao):
+                self.sessao = sessao
+                with self.assertRaises(PermissionError):
+                    self.salvar()
+        self.abrir.assert_not_called()
+
+    def test_rejeita_aba_data_ou_codigo_invalidos(self):
+        for mudancas in (
+            {"mes_escala": "Outra aba"},
+            # A aba de dezembro traz 01/01 no fim do ciclo, mas janeiro tem aba própria.
+            {"dia": date(2027, 1, 1)},
+            {"codigo": "INVALIDO"},
+        ):
+            with self.subTest(mudancas=mudancas), self.assertRaises(ValueError):
+                self.salvar(**mudancas)
+        self.abrir.assert_not_called()
+
+    def test_rejeita_data_ou_tecnico_ausente_ou_ambiguo(self):
+        with self.assertRaises(ValueError):
+            self.salvar(dia=date(2026, 12, 20))
+        with self.assertRaises(ValueError):
+            self.salvar(re_tecnico="9999")
+        self.dezembro[2][8] = "30/12"
+        with self.assertRaises(ValueError):
+            self.salvar()
+        self.dezembro[2][8] = "31/12"
+        self.dezembro.append(self.dezembro[4][:])
+        with self.assertRaises(ValueError):
+            self.salvar()
+        self.abas[_DEZEMBRO].update.assert_not_called()
+
+    def test_nao_sobrescreve_marcacao_alterada_desde_a_consulta(self):
+        self.dezembro[4][7] = "T"
+        with self.assertRaises(escala.MarcacaoDesatualizada):
+            self.salvar()
+        self.abas[_DEZEMBRO].update.assert_not_called()
+
+    def test_nao_grava_ao_manter_o_mesmo_codigo(self):
+        self.assertFalse(self.salvar(codigo="F"))
+        self.abas[_DEZEMBRO].update.assert_not_called()
+
+    def test_falha_de_escrita_nao_e_apresentada_como_sucesso(self):
+        self.abas[_DEZEMBRO].update.side_effect = RuntimeError("Aba somente leitura")
+        with self.assertLogs(escala.__name__, level="ERROR"):
+            with self.assertRaisesRegex(escala.PlanilhaError, "permissão de edição"):
+                self.salvar()
+        self.assertEqual(self.dezembro[4][7], "F")
+
+    def abrir_pagina(self, perfil, *, is_admin=False):
+        app = AppTest.from_file(_PAGINA_EQUIPE)
+        app.session_state["authenticated"] = True
+        app.session_state["user_info"] = {"perfil": perfil, "login": "2001", "tecnico": "Monitor Um"}
+        app.session_state["is_admin"] = is_admin
+        return app.run()
+
+    def test_admin_edita_na_aba_e_ve_a_nova_marcacao(self):
+        app = self.abrir_pagina("ANALISTA", is_admin=True)
+        self.assertFalse(app.exception)
+        self.assertEqual([aba.label for aba in app.tabs], ["Consultar escala", "Editar escala"])
+        app.session_state["abas_escala_equipe"] = "Editar escala"
+        app.run()
+        app.selectbox(key=f"equipe_edicao_tecnico_{_DEZEMBRO}").select_index(0)
+        app.selectbox(key=f"equipe_edicao_dia_{_DEZEMBRO}").set_value(date(2026, 12, 30)).run()
+        self.assertEqual(app.text[0].value, "Marcação atual: F · Folga")
+        next(campo for campo in app.selectbox if campo.label == "Nova marcação").set_value("FC")
+        self.abas[_DEZEMBRO].update.assert_not_called()
+        next(botao for botao in app.button if botao.label == "Salvar alteração").click().run()
+        self.assertFalse(app.exception)
+        self.assertIn("atualizada para FC", app.success[0].value)
+        self.assertEqual(app.text[0].value, "Marcação atual: FC · Folga compensatória")
+        self.assertEqual(self.dezembro[4][7], "FC")
+
+    def test_monitor_e_iq_continuam_com_consulta_sem_editor(self):
+        for perfil in ("MONITOR", "IQ"):
+            with self.subTest(perfil=perfil):
+                app = self.abrir_pagina(perfil)
+                self.assertFalse(app.exception)
+                self.assertFalse(app.tabs)
+                self.assertTrue(any("Lia Exemplo" in bloco.value for bloco in app.markdown))
+                self.assertNotIn("Salvar alteração", [botao.label for botao in app.button])
+        self.abas[_DEZEMBRO].update.assert_not_called()
