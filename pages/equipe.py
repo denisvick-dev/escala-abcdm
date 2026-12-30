@@ -13,7 +13,7 @@ from __future__ import annotations
 import html
 import logging
 import textwrap
-from datetime import datetime
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 import streamlit as st
@@ -87,7 +87,7 @@ st.markdown(
       .eq-wrap { overflow:auto; max-height:68vh; border:1px solid #DCE5ED; border-radius:14px;
         background:#FFFFFF; box-shadow:0 7px 20px rgba(15,43,71,.045); }
       .eq-table { border-collapse:separate; border-spacing:0; width:100%; }
-      .eq-sticky { position:sticky; left:0; background:#FFFFFF; }
+      .eq-sticky { position:sticky; left:0; z-index:1; background:#FFFFFF; }
       .eq-th { position:sticky; top:0; z-index:2; background:#F8FAFC; color:#012869;
         font-size:11px; font-weight:850; text-align:center; padding:9px 6px;
         border-bottom:2px solid #DCE5ED; border-right:1px solid #EEF2F6; white-space:nowrap; }
@@ -98,15 +98,20 @@ st.markdown(
         text-align:center; font-size:12px; color:#334155; }
       .eq-nome { min-width:215px; font-weight:750; color:#0F2E52; white-space:nowrap;
         padding-left:12px !important; text-align:left !important; }
+      .eq-nome span { display:block; overflow:hidden; text-overflow:ellipsis; }
       .eq-re { min-width:72px; color:#64748B; font-family:'IBM Plex Mono',monospace; font-size:11px; }
-      .eq-today { background:#FFF7ED !important; }
+      .eq-table tbody tr:not(.eq-grupo):nth-child(even) .eq-td { background:#F8FAFC; }
+      .eq-table tbody tr:not(.eq-grupo):hover .eq-td { background:#F1F7FC; }
+      .eq-today { background:#FFF2A8 !important; }
       .eq-chip { display:inline-block; min-width:36px; padding:3px 7px; border-radius:7px;
         font-size:11px; font-weight:900; letter-spacing:.02em; }
       .eq-work { background:#E5E7EB; color:#334155; }
+      .eq-ft { background:#F3F4F6; color:#000000; }
       .eq-off { background:#11613D; color:#FFFFFF; }
       .eq-comp { background:#FFF0D9; color:#854D0E; }
       .eq-holiday { background:#DCFCE7; color:#166534; }
       .eq-plantao { background:#FDE68A; color:#78350F; }
+      .eq-absence { background:#FEE2E2; color:#B91C1C; }
       .eq-other { background:#EDE9FE; color:#5B21B6; }
       .eq-grupo td { position:sticky; left:0; background:linear-gradient(90deg,#F1F5F9 0%,#FFFFFF 65%);
         color:#012869; font-weight:850; font-size:12px; letter-spacing:.04em; padding:9px 12px;
@@ -116,15 +121,90 @@ st.markdown(
         background:#FFFFFF; color:#475569; font-size:12px; font-weight:650; }
       .eq-leg b { color:#012869; margin-right:4px; }
       .eq-leg.eq-work { background:#E5E7EB; border-color:#BFC7D1; color:#334155; }
+      .eq-leg.eq-ft { background:#F3F4F6; border-color:#9CA3AF; color:#000000; }
+      .eq-leg.eq-ft b { color:#000000; }
       .eq-leg.eq-off { background:#11613D; border-color:#0D5635; color:#FFFFFF; }
       .eq-leg.eq-off b { color:#FFFFFF; }
       .eq-leg.eq-holiday { background:#DCFCE7; border-color:#86EFAC; color:#14532D; }
       .eq-leg.eq-plantao { background:#FEF3C7; border-color:#FBBF24; color:#78350F; }
+      .eq-leg.eq-absence { background:#FEE2E2; border-color:#FCA5A5; color:#B91C1C; }
+      .eq-leg.eq-absence b { color:#B91C1C; }
       .eq-leg.eq-other { background:#EDE9FE; border-color:#C4B5FD; color:#5B21B6; }
+      .st-key-equipe_grade_editavel { overflow:auto; max-height:68vh; border:1px solid #DCE5ED;
+        border-radius:14px; background:#FFFFFF; box-shadow:0 7px 20px rgba(15,43,71,.045); }
+      .st-key-equipe_grade_editavel [data-testid="stHorizontalBlock"] {
+        width:max-content; min-width:100%; flex-wrap:nowrap !important; gap:0 !important;
+      }
+      .st-key-equipe_grade_editavel [data-testid="stVerticalBlock"] { gap:0 !important; }
+      .st-key-equipe_grade_editavel [data-testid="stColumn"] {
+        flex:1 0 52px !important; min-width:52px !important; padding:0 4px !important;
+      }
+      .st-key-equipe_grade_editavel [data-testid="stColumn"]:nth-child(1) {
+        position:sticky; left:0; z-index:3; flex:0 0 260px !important;
+        min-width:260px !important; background:#FFFFFF;
+      }
+      .st-key-equipe_grade_editavel [data-testid="stColumn"]:nth-child(2) {
+        position:sticky; left:260px; z-index:3; flex:0 0 76px !important;
+        min-width:76px !important; background:#FFFFFF;
+        box-shadow:4px 0 8px -7px rgba(15,43,71,.55);
+      }
+      .st-key-equipe_grade_cabecalho { position:sticky; top:0; z-index:5; background:#F8FAFC; }
+      .st-key-equipe_grade_cabecalho [data-testid="stColumn"] { background:#F8FAFC; }
+      .st-key-equipe_grade_cabecalho [data-testid="stColumn"]:nth-child(-n+2) { z-index:7; }
+      .eq-edit-head { color:#012869; font-size:11px; font-weight:850; padding:8px 5px;
+        line-height:1.35; text-align:center; white-space:nowrap; }
+      .eq-edit-name { color:#0F2E52; font-size:12px; font-weight:750; padding:8px 5px;
+        overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      .eq-edit-re { color:#64748B; font:11px 'IBM Plex Mono',monospace; padding:8px 5px;
+        text-align:center; }
+      .st-key-equipe_grade_editavel [data-testid="stColumn"] button {
+        min-height:27px; height:27px; padding:0 3px; border:0; border-radius:7px;
+        font-size:11px; font-weight:900; box-shadow:0 1px 2px rgba(15,43,71,.08);
+        transition:filter .15s ease, transform .15s ease;
+      }
+      .st-key-equipe_grade_editavel [data-testid="stColumn"] button:hover {
+        filter:brightness(.95); transform:translateY(-1px);
+      }
+      .st-key-equipe_grade_editavel [data-testid="stColumn"] button:focus-visible {
+        outline:2px solid #F37C04; outline-offset:1px;
+      }
+      .st-key-equipe_grade_editavel [class*="st-key-eq-cell-work"] button {
+        background:#E5E7EB; color:#334155;
+      }
+      .st-key-equipe_grade_editavel [class*="st-key-eq-cell-ft"] button {
+        background:#F3F4F6; color:#000000;
+      }
+      .st-key-equipe_grade_editavel [class*="st-key-eq-cell-off"] button {
+        background:#11613D; color:#FFFFFF;
+      }
+      .st-key-equipe_grade_editavel [class*="st-key-eq-cell-comp"] button {
+        background:#FFF0D9; color:#854D0E;
+      }
+      .st-key-equipe_grade_editavel [class*="st-key-eq-cell-holiday"] button {
+        background:#DCFCE7; color:#166534;
+      }
+      .st-key-equipe_grade_editavel [class*="st-key-eq-cell-plantao"] button {
+        background:#FDE68A; color:#78350F;
+      }
+      .st-key-equipe_grade_editavel [class*="st-key-eq-cell-absence"] button {
+        background:#FEE2E2; color:#B91C1C;
+      }
+      .st-key-equipe_grade_editavel [class*="st-key-eq-cell-other"] button {
+        background:#EDE9FE; color:#5B21B6;
+      }
+      .st-key-equipe_grade_editavel [class*="st-key-eq-cell-empty"] button {
+        background:#F8FAFC; color:#94A3B8;
+      }
       @media(max-width:700px) {
         .eq-nome { min-width:150px; font-size:11px; }
         .eq-th .eq-dia { font-size:10px; }
         .eq-chip { min-width:30px; padding:2px 5px; font-size:10px; }
+        .st-key-equipe_grade_editavel [data-testid="stColumn"]:nth-child(1) {
+          flex-basis:190px !important; min-width:190px !important;
+        }
+        .st-key-equipe_grade_editavel [data-testid="stColumn"]:nth-child(2) {
+          left:190px; flex-basis:64px !important; min-width:64px !important;
+        }
       }
     </style>
         """
@@ -371,22 +451,86 @@ render_kpi(k4, "Afastados hoje", "—" if afastados_hoje is None else str(afasta
 def _classe_dia(codigo: str) -> str:
     return {
         "T": "eq-work",
-        "FT": "eq-work",
+        "FT": "eq-ft",
         "F": "eq-off",
         "FC": "eq-comp",
         "FF": "eq-holiday",
         "PD": "eq-plantao",
         "PF": "eq-plantao",
+        "FALTA": "eq-absence",
     }.get(codigo, "eq-other")
+
+
+def _selecionar_celula(
+    mes_escala: str, re_tecnico: str, login: str, dia: date
+) -> None:
+    st.session_state["equipe_celula_edicao"] = (
+        mes_escala,
+        re_tecnico,
+        login,
+        dia,
+    )
 
 
 def render_grade(
     grupos_equipe: list[tuple[str | None, list[dict]]],
     datas_grade: list,
     com_grupos: bool,
+    *,
+    editavel: bool = False,
+    mes_escala: str = "",
 ) -> None:
     """Grade técnica × dias com chips coloridos por código."""
     dias_semana = ["SEG", "TER", "QUA", "QUI", "SEX", "SÁB", "DOM"]
+    if editavel:
+        st.caption("Clique em uma célula para editar a marcação do técnico.")
+        with st.container(key="equipe_grade_editavel"):
+            with st.container(key="equipe_grade_cabecalho"):
+                cabecalho = st.columns([4, 1, *([0.8] * len(datas_grade))])
+                cabecalho[0].markdown("<div class='eq-edit-head'>Técnico</div>", unsafe_allow_html=True)
+                cabecalho[1].markdown("<div class='eq-edit-head'>RE</div>", unsafe_allow_html=True)
+                for coluna, dia in zip(cabecalho[2:], datas_grade):
+                    coluna.markdown(
+                        "<div class='eq-edit-head'>"
+                        f"{dia:%d/%m}<br><small>{dias_semana[dia.weekday()]}</small></div>",
+                        unsafe_allow_html=True,
+                    )
+
+            indice_registro = 0
+            for nome_grupo, equipe in grupos_equipe:
+                if com_grupos:
+                    st.markdown(
+                        f"**👥 {html.escape(nome_grupo or '')} · {len(equipe)} técnicos**"
+                    )
+                for registro in equipe:
+                    linha = st.columns([4, 1, *([0.8] * len(datas_grade))])
+                    linha[0].markdown(
+                        "<div class='eq-edit-name' "
+                        f"title=\"{html.escape(registro['nome'], quote=True)}\">"
+                        f"{html.escape(registro['nome'])}</div>",
+                        unsafe_allow_html=True,
+                    )
+                    linha[1].markdown(
+                        f"<div class='eq-edit-re'>{html.escape(registro['re'])}</div>",
+                        unsafe_allow_html=True,
+                    )
+                    for coluna, dia in zip(linha[2:], datas_grade):
+                        codigo = str(registro["dias"].get(dia, "") or "").upper()
+                        classe = _classe_dia(codigo).removeprefix("eq-") if codigo else "empty"
+                        coluna.button(
+                            codigo or "—",
+                            key=f"eq-cell-{classe}-{indice_registro}-{dia:%Y%m%d}",
+                            help=(
+                                f"{dia:%d/%m/%Y} · "
+                                f"{CODIGOS.get(codigo, codigo) if codigo else 'Sem marcação'}"
+                            ),
+                            width="stretch",
+                            on_click=_selecionar_celula,
+                            args=(mes_escala, registro["re"], registro["login"], dia),
+                        )
+                    indice_registro += 1
+        return
+
     n_colunas = 2 + len(datas_grade)
     partes = [
         "<div class='eq-wrap'><table class='eq-table'><thead><tr>",
@@ -410,7 +554,9 @@ def render_grade(
         for registro in equipe:
             partes.append("<tr>")
             partes.append(
-                f"<td class='eq-td eq-sticky eq-nome'>{html.escape(registro['nome'])}</td>"
+                "<td class='eq-td eq-sticky eq-nome' "
+                f"title=\"{html.escape(registro['nome'], quote=True)}\">"
+                f"<span>{html.escape(registro['nome'])}</span></td>"
             )
             partes.append(f"<td class='eq-td eq-re'>{html.escape(registro['re'])}</td>")
             for dia in datas_grade:
@@ -432,15 +578,22 @@ def render_grade(
 
 
 with consulta:
-    render_grade(grupos, datas, mostrar_grupos)
+    render_grade(
+        grupos,
+        datas,
+        mostrar_grupos,
+        editavel=is_admin,
+        mes_escala=mes_selecionado,
+    )
     st.markdown(
         "<div class='eq-legend'>"
         "<span class='eq-leg eq-work'><b>T</b> Trabalho</span>"
-        "<span class='eq-leg eq-work'><b>FT</b> Folga trabalhada</span>"
+        "<span class='eq-leg eq-ft'><b>FT</b> Folga trabalhada</span>"
         "<span class='eq-leg eq-off'><b>F</b> Folga</span>"
         "<span class='eq-leg'><b>FC</b> Folga compensatória</span>"
         "<span class='eq-leg eq-holiday'><b>FF</b> Feriado / descanso</span>"
         "<span class='eq-leg eq-plantao'><b>PD/PF</b> Plantão</span>"
+        "<span class='eq-leg eq-absence'><b>FALTA</b> Ausência</span>"
         "<span class='eq-leg eq-other'><b>BH</b> Banco de horas</span>"
         "<span class='eq-leg eq-other'><b>LIC.</b> Licença</span>"
         "<span class='eq-leg eq-other'><b>SUSP.</b> Suspensão</span>"
@@ -449,3 +602,34 @@ with consulta:
         unsafe_allow_html=True,
     )
     render_rodape_atualizacao("equipe", carregar_equipe, _FONTE)
+
+if is_admin:
+    if mensagem := st.session_state.pop("equipe_edicao_sucesso", None):
+        st.success(mensagem)
+    if aviso := st.session_state.pop("equipe_edicao_aviso", None):
+        st.warning(aviso)
+
+    selecao = st.session_state.get("equipe_celula_edicao")
+    if selecao:
+        mes_edicao, re_edicao, login_edicao, dia_edicao = selecao
+        registro_edicao = next(
+            (
+                registro
+                for registro in dados["records"]
+                if registro["re"] == re_edicao and registro["login"] == login_edicao
+            ),
+            None,
+        )
+        if mes_edicao != mes_selecionado or registro_edicao is None or dia_edicao not in datas:
+            st.session_state["equipe_celula_edicao"] = None
+        else:
+            try:
+                from components.editor_escala import render_dialogo_marcacao
+            except ImportError:
+                logger.exception("Não foi possível carregar o editor da escala dos técnicos")
+                st.error(
+                    "Não foi possível carregar o editor. Atualize os arquivos do portal e "
+                    "reinicie o Streamlit."
+                )
+            else:
+                render_dialogo_marcacao(mes_edicao, registro_edicao, dia_edicao)

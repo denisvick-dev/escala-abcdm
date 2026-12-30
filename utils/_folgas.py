@@ -28,7 +28,7 @@ from zoneinfo import ZoneInfo
 import streamlit as st
 
 from . import _cache_info as cache_info
-from ._logins import carregar_logins
+from ._logins import carregar_logins, perfil_e_admin
 from ._planilhas import PlanilhaError, abrir_aba
 from ._texto import normalizar
 
@@ -43,6 +43,16 @@ MESES_ESCALA: dict[str, tuple[str | None, int, int]] = {
 
 #: Descrição dos códigos usados na escala da operação.
 CODIGOS: dict[str, str] = {
+    "T": "Trabalho",
+    "F": "Folga",
+    "FC": "Folga compensatória",
+    "FF": "Feriado / descanso",
+    "FE": "Férias",
+    "PD": "Plantão",
+    "PF": "Plantão",
+}
+
+CODIGOS_EDITAVEIS: dict[str, str] = {
     "T": "Trabalho",
     "F": "Folga",
     "FC": "Folga compensatória",
@@ -67,6 +77,18 @@ _DIAS_SEMANA = {
 _RE_DATA = re.compile(r"^(\d{1,2})/(\d{1,2})$")
 _RE_SECAO = re.compile(r"^\d+\s*[.)-]\s*(.+)$")
 _FUSO = ZoneInfo("America/Sao_Paulo")
+
+
+class MarcacaoDesatualizada(ValueError):
+    """A marcação da planilha mudou depois de ser exibida no editor."""
+
+
+def sessao_pode_editar_escala() -> bool:
+    """Somente sessões administrativas podem alterar a escala da operação."""
+    if not st.session_state.get("authenticated", False):
+        return False
+    info = st.session_state.get("user_info", {}) or {}
+    return bool(st.session_state.get("is_admin", False)) or perfil_e_admin(info.get("perfil"))
 
 
 # ====================================================
@@ -190,7 +212,10 @@ def _parsear_escala(
     registros: list[dict[str, Any]] = []
     grupo = ""
 
-    for linha in valores[indice_registros:]:
+    colunas_data = {data: 4 + indice for indice, data in enumerate(datas)}
+    for numero_linha, linha in enumerate(
+        valores[indice_registros:], start=indice_registros + 1
+    ):
         celulas = [str(celula).strip() for celula in linha]
         celulas += [""] * (3 + len(datas) - len(celulas))
         nome = celulas[indice_nome]
@@ -227,10 +252,15 @@ def _parsear_escala(
                 "login": login_por_re.get(normalizar(re_colaborador))
                 or login_por_nome.get(normalizar(nome), ""),
                 "dias": dias,
+                "linha_planilha": numero_linha,
             }
         )
 
-    return {"records": registros, "dates": datas}
+    return {
+        "records": registros,
+        "dates": datas,
+        "colunas_data": colunas_data,
+    }
 
 
 # ====================================================
@@ -289,3 +319,89 @@ def carregar_escala(
         return None
     cache_info.registrar("escala")
     return dados
+
+
+def salvar_marcacao_operacao(
+    mes_escala: str,
+    *,
+    re_colaborador: str,
+    nome_colaborador: str,
+    dia: date,
+    codigo: str,
+    codigo_exibido: str,
+) -> bool:
+    """Grava uma situação diária na escala da operação."""
+    if not sessao_pode_editar_escala():
+        raise PermissionError("Somente administradores podem editar a escala da operação.")
+
+    if mes_escala not in MESES_ESCALA:
+        raise ValueError("Selecione um mês disponível na escala.")
+    nome_aba, ano, mes = MESES_ESCALA[mes_escala]
+    if not isinstance(dia, date) or (dia.year, dia.month) != (ano, mes):
+        raise ValueError("Selecione uma data do mês da escala.")
+
+    codigo = str(codigo or "").strip().upper()
+    if codigo not in CODIGOS_EDITAVEIS:
+        raise ValueError("Selecione um código válido da escala da operação.")
+
+    re_alvo = normalizar(re_colaborador)
+    nome_alvo = normalizar(nome_colaborador)
+    if not re_alvo and not nome_alvo:
+        raise ValueError("Selecione um colaborador da escala.")
+
+    try:
+        aba = abrir_aba(SPREADSHEET_ID, nome_aba)
+        valores = aba.get_all_values()
+    except PlanilhaError:
+        raise
+    except Exception as exc:
+        logger.exception("Falha ao consultar a escala da operação para edição")
+        raise PlanilhaError("Não foi possível consultar a escala antes de gravar.") from exc
+
+    dados = _parsear_escala(valores, date(ano, mes, 1))
+    if re_alvo:
+        alvos = [
+            registro
+            for registro in dados["records"]
+            if normalizar(registro["re"]) == re_alvo
+        ]
+    else:
+        alvos = [
+            registro
+            for registro in dados["records"]
+            if normalizar(registro["nome"]) == nome_alvo
+        ]
+    if len(alvos) != 1 or dados["dates"].count(dia) != 1:
+        raise ValueError(
+            "Não foi possível localizar uma única célula para esse colaborador e essa data. "
+            "Atualize a escala ou confira os dados na planilha."
+        )
+
+    registro = alvos[0]
+    atual = registro["dias"].get(dia, "")
+    if atual != codigo_exibido:
+        carregar_escala.clear()
+        raise MarcacaoDesatualizada(
+            "A marcação mudou na planilha desde que foi exibida. Nenhuma alteração foi salva. "
+            "Clique em Atualizar para revisar a marcação antes de tentar novamente."
+        )
+    if atual == codigo:
+        return False
+
+    try:
+        from gspread.utils import rowcol_to_a1
+
+        celula = rowcol_to_a1(
+            registro["linha_planilha"],
+            dados["colunas_data"][dia],
+        )
+        aba.update(range_name=celula, values=[[codigo]], raw=True)
+    except Exception as exc:
+        logger.exception("Falha ao gravar a marcação da escala da operação")
+        raise PlanilhaError(
+            "Não consegui salvar na planilha. Verifique se a conta de serviço do portal "
+            "tem permissão de edição na planilha da escala da operação e tente novamente."
+        ) from exc
+
+    carregar_escala.clear()
+    return True

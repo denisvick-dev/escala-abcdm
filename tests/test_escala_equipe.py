@@ -10,6 +10,7 @@ from gspread.utils import a1_to_rowcol
 from streamlit.testing.v1 import AppTest
 
 from utils import _escala_equipe as escala
+from utils import _folgas as folgas
 
 
 _DEZEMBRO = "Dezembro 2026"
@@ -201,6 +202,89 @@ class TestEdicaoEscalaEquipe(unittest.TestCase):
         self.assertEqual(app.text[0].value, "Marcação atual: FC · Folga compensatória")
         self.assertEqual(self.dezembro[4][7], "FC")
 
+    def test_admin_edita_marcacao_clicando_na_celula(self):
+        app = self.abrir_pagina("ADMIN", is_admin=True)
+        self.assertFalse(app.exception)
+
+        celula = next(
+            botao for botao in app.button if botao.key == "eq-cell-off-0-20261230"
+        )
+        celula.click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.text[0].value, "Marcação atual: F · Folga")
+
+        marcacao = next(campo for campo in app.selectbox if campo.label == "Nova marcação")
+        marcacao.set_value("FC")
+        next(botao for botao in app.button if botao.label == "Salvar alteração").click().run()
+
+        self.assertFalse(app.exception)
+        self.assertIn("atualizada para FC", app.success[0].value)
+        self.assertEqual(self.dezembro[4][7], "FC")
+
+    def test_admin_cancela_edicao_da_celula_sem_gravar(self):
+        app = AppTest.from_file(_PAGINA_EQUIPE)
+        app.session_state["authenticated"] = True
+        app.session_state["user_info"] = {
+            "perfil": "ADMIN",
+            "login": "2001",
+            "tecnico": "Monitor Um",
+        }
+        app.session_state["is_admin"] = True
+        app.run(timeout=10)
+        celula = next(
+            botao for botao in app.button if botao.key == "eq-cell-off-0-20261230"
+        )
+        celula.click().run(timeout=10)
+
+        next(botao for botao in app.button if botao.label == "Cancelar").click().run(
+            timeout=10
+        )
+
+        self.assertFalse(app.exception)
+        self.assertIsNone(app.session_state.get("equipe_celula_edicao"))
+        self.abas[_DEZEMBRO].update.assert_not_called()
+
+    def test_falta_e_folga_trabalhada_usam_cores_diferentes(self):
+        self.dezembro[4][7] = "FT"
+        self.dezembro[4][8] = "FALTA"
+
+        app = self.abrir_pagina("MONITOR")
+        self.assertFalse(app.exception)
+        conteudo = "\n".join(bloco.value for bloco in app.markdown)
+
+        self.assertIn("eq-chip eq-ft", conteudo)
+        self.assertIn("eq-chip eq-absence", conteudo)
+        self.assertIn("color:#000000", conteudo)
+        self.assertIn("color:#B91C1C", conteudo)
+
+    def test_nome_longo_na_grade_editavel_nao_invade_a_coluna_re(self):
+        nome = "ALEXANDRE VITURINO DOS SANTOS TORRES"
+        self.dezembro[4][2] = nome
+
+        app = self.abrir_pagina("ADMIN", is_admin=True)
+        conteudo = "\n".join(bloco.value for bloco in app.markdown)
+
+        self.assertIn("text-overflow:ellipsis", conteudo)
+        self.assertIn(f'title="{nome}"', conteudo)
+
+    def test_admin_edita_celula_sem_marcacao(self):
+        app = self.abrir_pagina("ADMIN", is_admin=True)
+        app.selectbox(key="mes_escala_equipe").set_value(_JANEIRO).run()
+        self.assertFalse(app.exception)
+
+        celula = next(
+            botao for botao in app.button if botao.key == "eq-cell-empty-0-20270103"
+        )
+        celula.click().run()
+        self.assertEqual(app.text[0].value, "Marcação atual: Sem marcação")
+
+        marcacao = next(campo for campo in app.selectbox if campo.label == "Nova marcação")
+        marcacao.set_value("FÉRIAS")
+        next(botao for botao in app.button if botao.label == "Salvar alteração").click().run()
+
+        self.assertFalse(app.exception)
+        self.assertEqual(self.janeiro[2][6], "FÉRIAS")
+
     def test_consulta_disponivel_com_modulo_de_escala_antigo(self):
         # Simula o servidor mantendo carregada a versão anterior ao editor.
         modulo_antigo = ModuleType(escala.__name__)
@@ -238,4 +322,72 @@ class TestEdicaoEscalaEquipe(unittest.TestCase):
                 self.assertFalse(app.tabs)
                 self.assertTrue(any("Lia Exemplo" in bloco.value for bloco in app.markdown))
                 self.assertNotIn("Salvar alteração", [botao.label for botao in app.button])
+                self.assertFalse(
+                    any(str(botao.key).startswith("eq-cell-") for botao in app.button)
+                )
         self.abas[_DEZEMBRO].update.assert_not_called()
+
+
+class TestEdicaoEscalaOperacao(unittest.TestCase):
+    def setUp(self):
+        self.valores = [
+            ["Colaborador", "RE", "Função / Grupo", "QUA", "QUI", "SEX"],
+            ["", "", "", "16/12", "17/12", "18/12"],
+            ["Lia Operação", "1001", "Monitora", "T", "F", "T"],
+        ]
+        self.aba = Mock()
+        self.aba.get_all_values.side_effect = lambda: deepcopy(self.valores)
+
+        def gravar(*, range_name, values, raw):
+            from gspread.utils import a1_to_rowcol
+
+            linha, coluna = a1_to_rowcol(range_name)
+            self.valores[linha - 1][coluna - 1] = values[0][0]
+
+        self.aba.update.side_effect = gravar
+        folgas.carregar_escala.clear()
+        self.sessao = {
+            "authenticated": True,
+            "is_admin": True,
+            "user_info": {"perfil": "ADMIN"},
+        }
+        self.addCleanup(folgas.carregar_escala.clear)
+
+    def salvar(self, **mudancas):
+        argumentos = {
+            "mes_escala": "Dezembro 2026",
+            "re_colaborador": "1001",
+            "nome_colaborador": "Lia Operação",
+            "dia": date(2026, 12, 17),
+            "codigo": "FC",
+            "codigo_exibido": "F",
+        }
+        argumentos.update(mudancas)
+        with patch.object(folgas, "abrir_aba", return_value=self.aba):
+            with patch.object(folgas.st, "session_state", self.sessao):
+                return folgas.salvar_marcacao_operacao(**argumentos)
+
+    def test_admin_edita_celula_da_escala_da_operacao(self):
+        self.assertTrue(self.salvar())
+        self.aba.update.assert_called_once_with(
+            range_name="E3",
+            values=[["FC"]],
+            raw=True,
+        )
+        self.assertEqual(self.valores[2][4], "FC")
+
+    def test_operacao_bloqueia_sessao_sem_admin(self):
+        self.sessao = {
+            "authenticated": True,
+            "is_admin": False,
+            "user_info": {"perfil": "MONITOR"},
+        }
+        with self.assertRaises(PermissionError):
+            self.salvar()
+        self.aba.update.assert_not_called()
+
+    def test_operacao_rejeita_marcacao_alterada_desde_a_consulta(self):
+        self.valores[2][4] = "T"
+        with self.assertRaises(folgas.MarcacaoDesatualizada):
+            self.salvar()
+        self.aba.update.assert_not_called()

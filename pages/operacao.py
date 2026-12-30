@@ -9,6 +9,7 @@ administrativos.
 from __future__ import annotations
 
 import html
+import logging
 import textwrap
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -17,6 +18,8 @@ import streamlit as st
 
 from utils._folgas import CODIGOS, FOLGAS, MESES_ESCALA, carregar_escala
 from utils._texto import normalizar
+
+logger = logging.getLogger(__name__)
 
 st.set_page_config(
     page_title="Escala da Operação | TOTALE",
@@ -79,7 +82,7 @@ st.markdown(
         padding-left:12px !important; text-align:left !important; }
       .op-re { min-width:72px; color:#64748B; font-family:'IBM Plex Mono',monospace; font-size:11px; }
       .op-funcao { min-width:130px; color:#475569; white-space:nowrap; text-align:left !important; }
-      .op-today { background:#FFF7ED !important; }
+      .op-today { background:#FFF2A8 !important; }
       .op-chip { display:inline-block; min-width:36px; padding:3px 7px; border-radius:7px;
         font-size:11px; font-weight:900; letter-spacing:.02em; }
       .op-work { background:#E5E7EB; color:#334155; }
@@ -88,6 +91,34 @@ st.markdown(
       .op-holiday { background:#DCFCE7; color:#166534; }
       .op-plantao { background:#FDE68A; color:#78350F; }
       .op-other { background:#EDE9FE; color:#5B21B6; }
+      .st-key-operacao_grade_editavel { max-height:68vh; overflow:auto; border:1px solid #DCE5ED;
+        border-radius:14px; background:#FFFFFF; }
+      .st-key-operacao_grade_editavel [data-testid="stHorizontalBlock"] { width:max-content; min-width:100%;
+        flex-wrap:nowrap !important; gap:0 !important; }
+      .st-key-operacao_grade_editavel [data-testid="stVerticalBlock"] { gap:0 !important; }
+      .st-key-operacao_grade_editavel [data-testid="stColumn"] { flex:1 0 52px !important; min-width:52px !important;
+        padding:0 4px !important; }
+      .st-key-operacao_grade_editavel [data-testid="stColumn"]:nth-child(1) { position:sticky; left:0; z-index:3;
+        flex:0 0 230px !important; min-width:230px !important; background:#FFFFFF; }
+      .st-key-operacao_grade_editavel [data-testid="stColumn"]:nth-child(2) { position:sticky; left:230px; z-index:3;
+        flex:0 0 72px !important; min-width:72px !important; background:#FFFFFF; }
+      .st-key-operacao_grade_editavel [data-testid="stColumn"]:nth-child(3) { position:sticky; left:302px; z-index:3;
+        flex:0 0 130px !important; min-width:130px !important; background:#FFFFFF; }
+      .op-edit-head { color:#012869; font-size:11px; font-weight:850; padding:8px 5px;
+        text-align:center; white-space:nowrap; }
+      .op-edit-name { color:#0F2E52; font-size:12px; font-weight:750; padding:8px 5px;
+        overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      .op-edit-re, .op-edit-funcao { color:#64748B; font-size:11px; padding:8px 5px;
+        overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      .st-key-operacao_grade_editavel [data-testid="stColumn"] button { min-height:27px; height:27px; padding:0 3px;
+        border:0; border-radius:7px; font-size:11px; font-weight:900; }
+      .st-key-operacao_grade_editavel [class*="st-key-op-cell-work"] button { background:#E5E7EB; color:#334155; }
+      .st-key-operacao_grade_editavel [class*="st-key-op-cell-off"] button { background:#11613D; color:#FFFFFF; }
+      .st-key-operacao_grade_editavel [class*="st-key-op-cell-comp"] button { background:#FFF0D9; color:#854D0E; }
+      .st-key-operacao_grade_editavel [class*="st-key-op-cell-holiday"] button { background:#DCFCE7; color:#166534; }
+      .st-key-operacao_grade_editavel [class*="st-key-op-cell-plantao"] button { background:#FDE68A; color:#78350F; }
+      .st-key-operacao_grade_editavel [class*="st-key-op-cell-other"] button { background:#EDE9FE; color:#5B21B6; }
+      .st-key-operacao_grade_editavel [class*="st-key-op-cell-empty"] button { background:#F8FAFC; color:#94A3B8; }
       .op-grupo td { position:sticky; left:0; background:linear-gradient(90deg,#F1F5F9 0%,#FFFFFF 65%);
         color:#012869; font-weight:850; font-size:12px; letter-spacing:.05em; padding:9px 12px;
         border-bottom:1px solid #DCE5ED; }
@@ -227,9 +258,80 @@ def _classe_dia(codigo: str) -> str:
     }.get(codigo, "op-other")
 
 
-def render_grade(grupos_secoes: list[tuple[str, list[dict]]], datas_grade: list) -> None:
+def _selecionar_celula_operacao(
+    mes_escala: str, re_colaborador: str, nome_colaborador: str, dia: date
+) -> None:
+    st.session_state["operacao_celula_edicao"] = (
+        mes_escala,
+        re_colaborador,
+        nome_colaborador,
+        dia,
+    )
+
+
+def render_grade(
+    grupos_secoes: list[tuple[str, list[dict]]],
+    datas_grade: list,
+    *,
+    editavel: bool = False,
+    mes_escala: str = "",
+) -> None:
     """Grade completa da operação: seções → colaboradores → dias."""
     dias_semana = ["SEG", "TER", "QUA", "QUI", "SEX", "SÁB", "DOM"]
+    if editavel:
+        st.caption("Clique em uma célula para editar a marcação da operação.")
+        with st.container(key="operacao_grade_editavel"):
+            cabecalho = st.columns([4, 1.2, 2, *([0.8] * len(datas_grade))])
+            cabecalho[0].markdown("<div class='op-edit-head'>Colaborador</div>", unsafe_allow_html=True)
+            cabecalho[1].markdown("<div class='op-edit-head'>RE</div>", unsafe_allow_html=True)
+            cabecalho[2].markdown("<div class='op-edit-head'>Função</div>", unsafe_allow_html=True)
+            for coluna, dia in zip(cabecalho[3:], datas_grade):
+                coluna.markdown(
+                    "<div class='op-edit-head'>"
+                    f"{dia:%d/%m}<br><small>{dias_semana[dia.weekday()]}</small></div>",
+                    unsafe_allow_html=True,
+                )
+
+            indice_registro = 0
+            for nome_secao, equipe in grupos_secoes:
+                st.markdown(
+                    f"**▸ {html.escape(nome_secao)} · {len(equipe)}**"
+                )
+                for registro in equipe:
+                    linha = st.columns([4, 1.2, 2, *([0.8] * len(datas_grade))])
+                    linha[0].markdown(
+                        "<div class='op-edit-name' "
+                        f"title=\"{html.escape(registro['nome'], quote=True)}\">"
+                        f"{html.escape(registro['nome'])}</div>",
+                        unsafe_allow_html=True,
+                    )
+                    linha[1].markdown(
+                        f"<div class='op-edit-re'>{html.escape(registro['re'] or '—')}</div>",
+                        unsafe_allow_html=True,
+                    )
+                    linha[2].markdown(
+                        "<div class='op-edit-funcao' "
+                        f"title=\"{html.escape(registro['funcao'] or '—', quote=True)}\">"
+                        f"{html.escape(registro['funcao'] or '—')}</div>",
+                        unsafe_allow_html=True,
+                    )
+                    for coluna, dia in zip(linha[3:], datas_grade):
+                        codigo = str(registro["dias"].get(dia, "") or "").upper()
+                        classe = _classe_dia(codigo).removeprefix("op-") if codigo else "empty"
+                        coluna.button(
+                            codigo or "—",
+                            key=f"op-cell-{classe}-{indice_registro}-{dia:%Y%m%d}",
+                            help=(
+                                f"{dia:%d/%m/%Y} · "
+                                f"{CODIGOS.get(codigo, codigo) if codigo else 'Sem marcação'}"
+                            ),
+                            width="stretch",
+                            on_click=_selecionar_celula_operacao,
+                            args=(mes_escala, registro["re"], registro["nome"], dia),
+                        )
+                    indice_registro += 1
+        return
+
     n_colunas = 3 + len(datas_grade)
     partes = [
         "<div class='op-wrap'><table class='op-table'><thead><tr>",
@@ -277,7 +379,12 @@ def render_grade(grupos_secoes: list[tuple[str, list[dict]]], datas_grade: list)
     st.markdown("".join(partes), unsafe_allow_html=True)
 
 
-render_grade(grupos, datas)
+render_grade(
+    grupos,
+    datas,
+    editavel=is_admin,
+    mes_escala=mes_selecionado,
+)
 
 st.markdown(
     "<div class='op-legend'>"
@@ -296,3 +403,42 @@ render_rodape_atualizacao(
     "Fonte: planilha Escala Operação ABCDM no Google Drive. "
     "Em caso de divergência, confirme com a liderança.",
 )
+
+if is_admin:
+    if mensagem := st.session_state.pop("operacao_edicao_sucesso", None):
+        st.success(mensagem)
+    if aviso := st.session_state.pop("operacao_edicao_aviso", None):
+        st.warning(aviso)
+
+    selecao = st.session_state.get("operacao_celula_edicao")
+    if selecao:
+        mes_edicao, re_edicao, nome_edicao, dia_edicao = selecao
+        registro_edicao = next(
+            (
+                registro
+                for registro in records
+                if (
+                    normalizar(registro["re"]) == normalizar(re_edicao)
+                    if re_edicao
+                    else normalizar(registro["nome"]) == normalizar(nome_edicao)
+                )
+            ),
+            None,
+        )
+        if mes_edicao != mes_selecionado or registro_edicao is None or dia_edicao not in datas:
+            st.session_state["operacao_celula_edicao"] = None
+        else:
+            try:
+                from components.editor_escala import render_dialogo_marcacao_operacao
+            except ImportError:
+                logger.exception("Não foi possível carregar o editor da escala da operação")
+                st.error(
+                    "Não foi possível carregar o editor. Atualize os arquivos do portal e "
+                    "reinicie o Streamlit."
+                )
+            else:
+                render_dialogo_marcacao_operacao(
+                    mes_edicao,
+                    registro_edicao,
+                    dia_edicao,
+                )
