@@ -4,7 +4,8 @@ Mostra a grade diária dos técnicos vinculados ao monitor da sessão
 (colunas ``RE Monitor`` / ``Monitor`` da planilha ``Escala ABCDM``).
 Perfis administrativos e o perfil **IQ** (Inspeção de Qualidade) podem
 alternar entre todas as equipes — o IQ não é monitor de nenhuma equipe,
-mas acompanha a escala completa dos técnicos.
+mas acompanha a escala completa dos técnicos. A edição das marcações é
+exclusiva das sessões administrativas.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from utils._escala_equipe import (
     carregar_equipe,
     equipe_do_monitor,
     identificar_monitor,
+    sessao_pode_editar_escala,
 )
 from utils._folgas import MESES_ESCALA
 from utils._texto import normalizar
@@ -42,9 +44,7 @@ nome_logado = str(info_logado.get("tecnico", "")).strip()
 login_logado = str(info_logado.get("login", "")).strip().upper()
 user_logado = str(info_logado.get("user", "")).strip()
 perfil_logado = str(info_logado.get("perfil", "")).strip()
-is_admin = bool(st.session_state.get("is_admin", False)) or normalizar(perfil_logado) in {
-    "ADMIN", "ADM", "ADMINISTRADOR", "GESTOR", "MANAGER", "SUPERVISOR", "COORDENADOR"
-}
+is_admin = sessao_pode_editar_escala()
 # Perfil IQ (Inspeção de Qualidade) acompanha a escala completa dos
 # técnicos, com o mesmo seletor de equipes do admin — sem acesso às
 # demais áreas administrativas.
@@ -59,6 +59,12 @@ from components.componentes import (
     render_rodape_atualizacao,
     render_section_header,
     render_sidebar_portal,
+)
+from components.editor_escala import render_editor_escala
+
+_FONTE = (
+    "Fonte: planilha Escala dos técnicos no Google Drive. "
+    "Em caso de divergência, confirme com a liderança."
 )
 
 aplicar_estilo()
@@ -126,7 +132,10 @@ st.markdown(
 
 render_hero_totale_1(
     titulo="Escala da Equipe",
-    subtitulo="Monitores acompanham a escala diária dos técnicos da própria equipe.",
+    subtitulo=(
+        "Consulte a escala diária das equipes e edite as marcações dos técnicos."
+        if is_admin else "Monitores acompanham a escala diária dos técnicos da própria equipe."
+    ),
     icone="groups",
     badge="Escala dos técnicos · fonte no Google Drive",
 )
@@ -135,28 +144,45 @@ mes_selecionado = st.selectbox(
     "Mês da escala", list(MESES_ESCALA), key="mes_escala_equipe"
 )
 nome_aba, ano_selecionado, numero_mes_selecionado = MESES_ESCALA[mes_selecionado]
-with st.spinner("Carregando a escala da equipe…"):
-    dados = carregar_equipe(nome_aba=nome_aba)
-
-if not dados:
-    st.error("Não foi possível acessar a planilha da escala da equipe neste momento.")
-    st.info(
-        "Confira se a planilha está disponível para exportação ou compartilhada com a "
-        "service account configurada no portal. Depois, tente novamente."
+if is_admin:
+    consulta, edicao = st.tabs(
+        ["Consultar escala", "Editar escala"], key="abas_escala_equipe", on_change="rerun"
     )
-    if st.button("Tentar novamente", type="primary"):
-        carregar_equipe.clear()
-        st.rerun()
-    st.stop()
+    editando = edicao.open
+    conteudo = edicao if editando else consulta
+else:
+    editando = False
+    consulta = conteudo = st.container()
 
-datas: list = [
-    data
-    for data in dados["dates"]
-    if (data.year, data.month) == (ano_selecionado, numero_mes_selecionado)
-]
-if not datas:
-    st.error(f"A aba selecionada não contém datas de {mes_selecionado}.")
-    st.stop()
+with conteudo:
+    with st.spinner("Carregando a escala da equipe…"):
+        dados = carregar_equipe(nome_aba=nome_aba)
+
+    if not dados:
+        st.error("Não foi possível acessar a planilha da escala da equipe neste momento.")
+        st.info(
+            "Confira se a planilha está disponível para exportação ou compartilhada com a "
+            "service account configurada no portal. Depois, tente novamente."
+        )
+        if st.button("Tentar novamente", type="primary"):
+            carregar_equipe.clear()
+            st.rerun()
+        st.stop()
+
+    datas: list = [
+        data
+        for data in dados["dates"]
+        if (data.year, data.month) == (ano_selecionado, numero_mes_selecionado)
+    ]
+    if not datas:
+        st.error(f"A aba selecionada não contém datas de {mes_selecionado}.")
+        st.stop()
+
+    if editando:
+        render_editor_escala(mes_selecionado, dados["records"], datas)
+        render_rodape_atualizacao("equipe", carregar_equipe, _FONTE)
+        st.stop()
+
 periodo = f"{datas[0].strftime('%d/%m/%Y')} a {datas[-1].strftime('%d/%m/%Y')}"
 hoje = datetime.now(ZoneInfo("America/Sao_Paulo")).date()
 
@@ -203,7 +229,7 @@ if is_admin or is_iq:
         if monitor_logado
         else "Todas as equipes"
     )
-    escolha = st.selectbox("Equipe para exibir", opcoes, index=opcoes.index(padrao))
+    escolha = consulta.selectbox("Equipe para exibir", opcoes, index=opcoes.index(padrao))
     if escolha == "Todas as equipes":
         registros = list(dados["records"])
         mostrar_grupos = True
@@ -271,15 +297,15 @@ elif monitor_logado:
         else ""
     )
 else:
-    st.warning("Sua conta não está identificada como monitor na escala da equipe.")
-    st.caption(
+    consulta.warning("Sua conta não está identificada como monitor na escala da equipe.")
+    consulta.caption(
         "Peça à liderança para conferir seu vínculo de monitor na planilha. Enquanto "
         "isso, sua escala pessoal continua na página Nova Escala 5x2."
     )
     st.stop()
 
 # ── Filtro por nome ─────────────────────────────────────────────────
-filtro = st.text_input(
+filtro = consulta.text_input(
     "Filtrar por nome",
     key="filtro_nome_equipe",
     placeholder="Digite parte do nome do técnico…",
@@ -299,15 +325,16 @@ if filtro:
 
 if not registros:
     if filtro:
-        st.info(f"Nenhum técnico encontrado para «{filtro}».")
+        consulta.info(f"Nenhum técnico encontrado para «{filtro}».")
     else:
-        st.info("Nenhum técnico vinculado a esta equipe na planilha.")
+        consulta.info("Nenhum técnico vinculado a esta equipe na planilha.")
     st.stop()
 
 badge_secao = f"{badge_prefix}{len(registros)} técnicos · {periodo}"
 
 # ── Cabeçalho + KPIs ────────────────────────────────────────────────
-render_section_header("👥", titulo_secao, badge=badge_secao)
+with consulta:
+    render_section_header("👥", titulo_secao, badge=badge_secao)
 
 tem_hoje = hoje in datas
 if tem_hoje:
@@ -321,7 +348,7 @@ else:
     trabalhando = folgas_hoje = afastados_hoje = None
     sub_hoje = sub_folga = sub_afast = "Fora do período da escala"
 
-k1, k2, k3, k4 = st.columns(4)
+k1, k2, k3, k4 = consulta.columns(4)
 render_kpi(k1, "Técnicos na equipe", str(len(registros)), "Vinculados ao monitor", tema="azul", colorida=True)
 render_kpi(k2, "Trabalhando hoje", "—" if trabalhando is None else str(trabalhando), sub_hoje, tema="cinza", colorida=True)
 render_kpi(k3, "Em folga hoje", "—" if folgas_hoje is None else str(folgas_hoje), sub_folga, tema="verde", colorida=True)
@@ -391,22 +418,17 @@ def render_grade(
     st.markdown("".join(partes), unsafe_allow_html=True)
 
 
-render_grade(grupos, datas, mostrar_grupos)
-
-st.markdown(
-    "<div class='eq-legend'>"
-    "<span class='eq-leg eq-work'><b>T</b> Trabalho</span>"
-    "<span class='eq-leg eq-off'><b>F</b> Folga</span>"
-    "<span class='eq-leg'><b>FC</b> Folga compensatória</span>"
-    "<span class='eq-leg eq-holiday'><b>FF</b> Feriado / descanso</span>"
-    "<span class='eq-leg eq-plantao'><b>PD/PF</b> Plantão</span>"
-    "<span class='eq-leg eq-other'><b>ATEST./FÉRIAS</b> Atestado, férias ou afastamento</span>"
-    "</div>",
-    unsafe_allow_html=True,
-)
-render_rodape_atualizacao(
-    "equipe",
-    carregar_equipe,
-    "Fonte: planilha Escala dos técnicos no Google Drive. "
-    "Em caso de divergência, confirme com a liderança.",
-)
+with consulta:
+    render_grade(grupos, datas, mostrar_grupos)
+    st.markdown(
+        "<div class='eq-legend'>"
+        "<span class='eq-leg eq-work'><b>T</b> Trabalho</span>"
+        "<span class='eq-leg eq-off'><b>F</b> Folga</span>"
+        "<span class='eq-leg'><b>FC</b> Folga compensatória</span>"
+        "<span class='eq-leg eq-holiday'><b>FF</b> Feriado / descanso</span>"
+        "<span class='eq-leg eq-plantao'><b>PD/PF</b> Plantão</span>"
+        "<span class='eq-leg eq-other'><b>ATEST./FÉRIAS</b> Atestado, férias ou afastamento</span>"
+        "</div>",
+        unsafe_allow_html=True,
+    )
+    render_rodape_atualizacao("equipe", carregar_equipe, _FONTE)
