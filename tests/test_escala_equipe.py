@@ -1,7 +1,9 @@
+import sys
+import unittest
 from copy import deepcopy
 from datetime import date
 from pathlib import Path
-import unittest
+from types import ModuleType
 from unittest.mock import Mock, patch
 
 from gspread.utils import a1_to_rowcol
@@ -86,6 +88,27 @@ class TestEdicaoEscalaEquipe(unittest.TestCase):
         self.abrir.assert_called_with(escala.SPREADSHEET_ID_EQUIPE, _DEZEMBRO)
         self.abas[_JANEIRO].update.assert_not_called()
 
+    def test_grava_os_novos_codigos_na_planilha(self):
+        for codigo in ("FT", "LIC.", "BH", "SUSP."):
+            with self.subTest(codigo=codigo):
+                self.dezembro[4][7] = "F"
+                self.assertTrue(self.salvar(codigo=codigo))
+                self.abas[_DEZEMBRO].update.assert_called_with(
+                    range_name="H5", values=[[codigo]], raw=True
+                )
+                self.assertEqual(self.dezembro[4][7], codigo)
+
+    def test_suspensao_sem_ponto_permanece_legivel(self):
+        self.dezembro[4][7] = "SUSP"
+        dia = date(2026, 12, 30)
+        dados = escala.carregar_equipe(nome_aba=_DEZEMBRO)
+        codigo = dados["records"][0]["dias"][dia]
+        self.assertEqual(codigo, "SUSP")
+        self.assertEqual(escala.CODIGOS[codigo], "Suspensão")
+        self.assertIn(codigo, escala.AFASTAMENTOS)
+        self.assertTrue(self.salvar(codigo="SUSP.", codigo_exibido=codigo))
+        self.assertEqual(self.dezembro[4][7], "SUSP.")
+
     def test_edita_marcacao_vazia_na_aba_de_janeiro(self):
         dia = date(2027, 1, 3)
         self.assertTrue(self.salvar(mes_escala=_JANEIRO, dia=dia, codigo="FÉRIAS", codigo_exibido=""))
@@ -166,13 +189,46 @@ class TestEdicaoEscalaEquipe(unittest.TestCase):
         app.selectbox(key=f"equipe_edicao_tecnico_{_DEZEMBRO}").select_index(0)
         app.selectbox(key=f"equipe_edicao_dia_{_DEZEMBRO}").set_value(date(2026, 12, 30)).run()
         self.assertEqual(app.text[0].value, "Marcação atual: F · Folga")
-        next(campo for campo in app.selectbox if campo.label == "Nova marcação").set_value("FC")
+        marcacao = next(campo for campo in app.selectbox if campo.label == "Nova marcação")
+        for opcao in ("FT · Folga trabalhada", "LIC. · Licença", "BH · Banco de horas", "SUSP. · Suspensão"):
+            self.assertIn(opcao, marcacao.options)
+        self.assertNotIn("SUSP · Suspensão", marcacao.options)
+        marcacao.set_value("FC")
         self.abas[_DEZEMBRO].update.assert_not_called()
         next(botao for botao in app.button if botao.label == "Salvar alteração").click().run()
         self.assertFalse(app.exception)
         self.assertIn("atualizada para FC", app.success[0].value)
         self.assertEqual(app.text[0].value, "Marcação atual: FC · Folga compensatória")
         self.assertEqual(self.dezembro[4][7], "FC")
+
+    def test_consulta_disponivel_com_modulo_de_escala_antigo(self):
+        # Simula o servidor mantendo carregada a versão anterior ao editor.
+        modulo_antigo = ModuleType(escala.__name__)
+        modulo_antigo.__file__ = escala.__file__
+        for nome in (
+            "AFASTAMENTOS", "CODIGOS", "FOLGAS", "carregar_equipe",
+            "equipe_do_monitor", "identificar_monitor",
+        ):
+            setattr(modulo_antigo, nome, getattr(escala, nome))
+
+        with patch.dict(sys.modules, {escala.__name__: modulo_antigo}):
+            sys.modules.pop("components.editor_escala", None)
+            app = self.abrir_pagina("ADMIN")
+            self.assertFalse(app.exception)
+            self.assertTrue(any("Lia Exemplo" in bloco.value for bloco in app.markdown))
+
+            app.session_state["abas_escala_equipe"] = "Editar escala"
+            with self.assertLogs(level="ERROR"):
+                app.run()
+            self.assertFalse(app.exception)
+            self.assertIn("reinicie o Streamlit", app.error[0].value)
+            self.assertNotIn("Salvar alteração", [botao.label for botao in app.button])
+
+            app.session_state["abas_escala_equipe"] = "Consultar escala"
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertTrue(any("Lia Exemplo" in bloco.value for bloco in app.markdown))
+        self.abas[_DEZEMBRO].update.assert_not_called()
 
     def test_monitor_e_iq_continuam_com_consulta_sem_editor(self):
         for perfil in ("MONITOR", "IQ"):
